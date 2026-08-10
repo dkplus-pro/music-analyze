@@ -13,6 +13,10 @@ import {
 
 const scoreSchema = z.number().int().min(1).max(10);
 const timestampSchema = z.number().int().min(0);
+const optionalTimestampSchema = z.preprocess(
+  (value) => (value === null ? undefined : value),
+  timestampSchema.optional()
+);
 
 export const musicSegmentSchema = z
   .object({
@@ -29,13 +33,13 @@ export const musicSegmentSchema = z
   });
 
 export const cuePointsSchema = z.object({
-  buildStartMs: timestampSchema.optional(),
-  climaxStartMs: timestampSchema.optional(),
-  dropMs: timestampSchema.optional(),
-  introEndMs: timestampSchema.optional(),
-  outroStartMs: timestampSchema.optional(),
-  peakMs: timestampSchema.optional(),
-  themeStartMs: timestampSchema.optional()
+  buildStartMs: optionalTimestampSchema,
+  climaxStartMs: optionalTimestampSchema,
+  dropMs: optionalTimestampSchema,
+  introEndMs: optionalTimestampSchema,
+  outroStartMs: optionalTimestampSchema,
+  peakMs: optionalTimestampSchema,
+  themeStartMs: optionalTimestampSchema
 });
 
 export const analysisResultSchema = z.object({

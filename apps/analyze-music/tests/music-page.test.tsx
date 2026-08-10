@@ -184,10 +184,31 @@ describe("music management page", () => {
     expect(await screen.findByText("已存在：该音乐的内容哈希已在资料库中。")).toBeTruthy();
     expect(screen.getByLabelText("导入进度")).toBeTruthy();
   });
+
+  it("does not keep polling when every analysis job has reached a terminal state", async () => {
+    await renderApp();
+    await waitFor(() => {
+      expect(requestCount("/api/analysis-jobs")).toBe(1);
+      expect(requestCount("/api/feishu/status")).toBe(1);
+    });
+
+    await wait(10_250);
+
+    expect(requestCount("/api/analysis-jobs")).toBe(1);
+    expect(requestCount("/api/feishu/status")).toBe(1);
+  }, 12_000);
 });
 
 async function renderApp() {
   await act(async () => {
     render(<App apiBaseUrl={apiBaseUrl} />);
   });
+}
+
+function requestCount(pathname: string) {
+  return receivedRequests.filter((request) => request.pathname === pathname).length;
+}
+
+function wait(milliseconds: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, milliseconds));
 }

@@ -49,6 +49,19 @@ describe("analysisResultSchema", () => {
       }).success
     ).toBe(false);
   });
+
+  it("accepts a null optional cue point when that musical moment does not exist", () => {
+    expect(
+      analysisResultSchema.safeParse({
+        primaryEmotion: "Calm",
+        narrativeFunctions: [],
+        cinematicStyles: [],
+        cinematicScore: 3,
+        cuePoints: { dropMs: null },
+        summary: "x"
+      }).success
+    ).toBe(true);
+  });
 });
 
 describe("effectiveValue", () => {

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "dev": "pnpm run build && pnpm run start",
+    "dev": "pnpm turbo run build --filter=@analyze-music/node-service... && pnpm run start",
     "lint": "eslint src tests --max-warnings=0",
     "start": "node --env-file-if-exists=../../.env dist/main.js",
     "test": "vitest run",

@@ -72,17 +72,20 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
   const musicQuery = useQuery({
     queryFn: () => api.listMusic(filters),
     queryKey: ["music", filters],
-    refetchInterval: 2_000
+    refetchInterval: (query) =>
+      query.state.data?.items.some((track) => hasActiveAnalysis(track.analysisStatus))
+        ? 2_000
+        : false
   });
   const jobsQuery = useQuery({
     queryFn: () => api.listJobs(),
     queryKey: ["analysis-jobs"],
-    refetchInterval: 2_000
+    refetchInterval: (query) =>
+      query.state.data?.some((job) => hasActiveAnalysis(job.status)) ? 2_000 : false
   });
   const feishuQuery = useQuery({
     queryFn: () => api.feishuStatus(),
-    queryKey: ["feishu-status"],
-    refetchInterval: 10_000
+    queryKey: ["feishu-status"]
   });
   const refresh = async () => {
     await Promise.all([
@@ -726,6 +729,15 @@ function formatDate(value: string) {
 
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "无法读取音乐资料库";
+}
+
+function hasActiveAnalysis(status: MusicTrack["analysisStatus"] | "NONE") {
+  return (
+    status === "QUEUED" ||
+    status === "EXTRACTING" ||
+    status === "AI_ANALYZING" ||
+    status === "VALIDATING"
+  );
 }
 
 const audioAccept =

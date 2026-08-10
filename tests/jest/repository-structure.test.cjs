@@ -37,4 +37,13 @@ describe("monorepo repository structure", () => {
       expect(pkg.scripts).toHaveProperty(script);
     }
   });
+
+  test("music API development rebuilds its workspace dependencies before it starts", () => {
+    const service = JSON.parse(
+      fs.readFileSync(path.join(root, "apps/node-service/package.json"), "utf8")
+    );
+    expect(service.scripts.dev).toContain(
+      "turbo run build --filter=@analyze-music/node-service..."
+    );
+  });
 });

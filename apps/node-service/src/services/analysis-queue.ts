@@ -59,9 +59,7 @@ export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: Ana
           throw new Error(`Music track ${job.trackId} does not exist`);
         }
 
-        const features = featureAnalyzer
-          ? await featureAnalyzer.analyze(track.managedPath)
-          : undefined;
+        const features = await extractFeatures(featureAnalyzer, track.managedPath);
         if (features) {
           await persistFeatures(database, track.id, features);
         }
@@ -218,4 +216,21 @@ async function updateStatus(database: Database, jobId: string, status: string) {
     .update(analysisJobs)
     .set({ status, updatedAt: new Date() })
     .where(eq(analysisJobs.id, jobId));
+}
+
+async function extractFeatures(
+  featureAnalyzer: DeterministicAnalyzer | undefined,
+  filePath: string
+) {
+  if (!featureAnalyzer) return undefined;
+  try {
+    return await featureAnalyzer.analyze(filePath);
+  } catch (error) {
+    console.warn(
+      `Local music feature extraction failed; continuing with AI analysis: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+    return undefined;
+  }
 }

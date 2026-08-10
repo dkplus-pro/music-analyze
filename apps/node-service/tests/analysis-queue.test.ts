@@ -115,4 +115,36 @@ describe("analysis queue", () => {
       { endMs: 80_000, musicId: track!.id, type: "Climax" }
     ]);
   });
+
+  it("still completes AI analysis when local feature extraction is unavailable", async () => {
+    const [track] = await database.db.select().from(musicTracks);
+    const queue = createAnalysisQueue({
+      analyzer: {
+        analyze: async () => ({
+          cinematicScore: 8,
+          cinematicStyles: ["Drama"],
+          narrativeFunctions: ["Memory"],
+          primaryEmotion: "Nostalgic",
+          secondaryEmotions: [],
+          summary: "Warm piano"
+        })
+      },
+      database,
+      featureAnalyzer: {
+        analyze: async () => {
+          throw new Error("No module named 'librosa'");
+        }
+      }
+    });
+
+    const job = await queue.enqueue(track!.id);
+    await queue.processNext();
+
+    expect(await database.db.select().from(analysisJobs)).toMatchObject([
+      { errorMessage: null, id: job.id, status: "COMPLETED" }
+    ]);
+    expect(await database.db.select().from(musicAnalysis)).toMatchObject([
+      { musicId: track!.id, primaryEmotion: "Nostalgic" }
+    ]);
+  });
 });
