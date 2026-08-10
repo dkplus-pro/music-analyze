@@ -25,6 +25,7 @@ describe("monorepo repository structure", () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
     for (const script of [
       "dev",
+      "dev:music",
       "build",
       "lint",
       "typecheck",

@@ -13,6 +13,8 @@ export type ImportResult =
   { kind: "DUPLICATE"; duplicateOf: string } | { kind: "IMPORTED"; trackId: string };
 
 interface ImportFileInput {
+  importFileId?: string;
+  importJobId?: string;
   originalFilename?: string;
   sourcePath: string;
 }
@@ -30,15 +32,19 @@ export function createImportService({
 }: ImportServiceOptions) {
   return {
     importFile: async ({
+      importFileId,
+      importJobId: existingImportJobId,
       sourcePath,
       originalFilename = basename(sourcePath)
     }: ImportFileInput): Promise<ImportResult> => {
-      const importJobId = randomUUID();
-      await database.db.insert(importJobs).values({
-        id: importJobId,
-        sourcePath,
-        status: "PROCESSING"
-      });
+      const importJobId = existingImportJobId ?? randomUUID();
+      if (!existingImportJobId) {
+        await database.db.insert(importJobs).values({
+          id: importJobId,
+          sourcePath,
+          status: "PROCESSING"
+        });
+      }
 
       try {
         const fileHash = await hashFile(sourcePath);
@@ -53,12 +59,13 @@ export function createImportService({
           await recordImportFile({
             database,
             duplicateOf,
+            importFileId,
             importJobId,
             originalFilename,
             sourcePath,
             status: "DUPLICATE"
           });
-          await completeImportJob(database, importJobId);
+          if (!existingImportJobId) await completeImportJob(database, importJobId);
           return { kind: "DUPLICATE", duplicateOf };
         }
 
@@ -89,24 +96,27 @@ export function createImportService({
         });
         await recordImportFile({
           database,
+          importFileId,
           importJobId,
           originalFilename,
           sourcePath,
           status: "IMPORTED",
           trackId
         });
-        await completeImportJob(database, importJobId);
+        if (!existingImportJobId) await completeImportJob(database, importJobId);
 
         return { kind: "IMPORTED", trackId };
       } catch (error) {
-        await database.db
-          .update(importJobs)
-          .set({
-            errorMessage: error instanceof Error ? error.message : String(error),
-            status: "FAILED",
-            updatedAt: new Date()
-          })
-          .where(eq(importJobs.id, importJobId));
+        if (!existingImportJobId) {
+          await database.db
+            .update(importJobs)
+            .set({
+              errorMessage: error instanceof Error ? error.message : String(error),
+              status: "FAILED",
+              updatedAt: new Date()
+            })
+            .where(eq(importJobs.id, importJobId));
+        }
         throw error;
       }
     }
@@ -135,6 +145,7 @@ async function copyManagedFile({
 
 async function recordImportFile({
   database,
+  importFileId,
   importJobId,
   sourcePath,
   originalFilename,
@@ -144,13 +155,14 @@ async function recordImportFile({
 }: {
   database: Database;
   duplicateOf?: string;
+  importFileId?: string;
   importJobId: string;
   originalFilename: string;
   sourcePath: string;
   status: "DUPLICATE" | "IMPORTED";
   trackId?: string;
 }) {
-  await database.db.insert(importFiles).values({
+  const values = {
     id: randomUUID(),
     importJobId,
     sourcePath,
@@ -158,7 +170,21 @@ async function recordImportFile({
     status,
     trackId,
     duplicateOf
-  });
+  };
+  if (importFileId) {
+    await database.db
+      .update(importFiles)
+      .set({
+        duplicateOf: values.duplicateOf,
+        originalFilename: values.originalFilename,
+        status: values.status,
+        trackId: values.trackId,
+        updatedAt: new Date()
+      })
+      .where(eq(importFiles.id, importFileId));
+    return;
+  }
+  await database.db.insert(importFiles).values(values);
 }
 
 async function completeImportJob(database: Database, importJobId: string) {

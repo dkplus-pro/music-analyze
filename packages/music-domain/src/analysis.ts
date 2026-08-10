@@ -1,8 +1,42 @@
 import { z } from "zod";
 
-import { cinematicStyleValues, narrativeFunctionValues, primaryEmotionValues } from "./taxonomy.js";
+import {
+  cinematicStyleValues,
+  instrumentationValues,
+  narrativeFunctionValues,
+  primaryEmotionValues,
+  sceneTagValues,
+  segmentTypeValues,
+  textureValues,
+  trajectoryValues
+} from "./taxonomy.js";
 
 const scoreSchema = z.number().int().min(1).max(10);
+const timestampSchema = z.number().int().min(0);
+
+export const musicSegmentSchema = z
+  .object({
+    description: z.string().trim().min(1),
+    endMs: timestampSchema,
+    energy: scoreSchema.optional(),
+    startMs: timestampSchema,
+    tension: scoreSchema.optional(),
+    type: z.enum(segmentTypeValues)
+  })
+  .refine((segment) => segment.endMs > segment.startMs, {
+    message: "Segment end must be after start",
+    path: ["endMs"]
+  });
+
+export const cuePointsSchema = z.object({
+  buildStartMs: timestampSchema.optional(),
+  climaxStartMs: timestampSchema.optional(),
+  dropMs: timestampSchema.optional(),
+  introEndMs: timestampSchema.optional(),
+  outroStartMs: timestampSchema.optional(),
+  peakMs: timestampSchema.optional(),
+  themeStartMs: timestampSchema.optional()
+});
 
 export const analysisResultSchema = z.object({
   primaryEmotion: z.enum(primaryEmotionValues),
@@ -16,6 +50,19 @@ export const analysisResultSchema = z.object({
   scale: scoreSchema.optional(),
   epicness: scoreSchema.optional(),
   intimacy: scoreSchema.optional(),
+  instrumentation: z.array(z.enum(instrumentationValues)).optional(),
+  textures: z.array(z.enum(textureValues)).optional(),
+  trajectory: z.enum(trajectoryValues).optional(),
+  dialogueFriendly: scoreSchema.optional(),
+  montageFriendly: scoreSchema.optional(),
+  beatEditability: scoreSchema.optional(),
+  loopability: scoreSchema.optional(),
+  endingQuality: scoreSchema.optional(),
+  recommendedScenes: z.array(z.enum(sceneTagValues)).optional(),
+  notRecommendedScenes: z.array(z.enum(sceneTagValues)).optional(),
+  cuePoints: cuePointsSchema.optional(),
+  segments: z.array(musicSegmentSchema).optional(),
+  confidence: z.number().min(0).max(1).optional(),
   summary: z.string().trim().min(1)
 });
 

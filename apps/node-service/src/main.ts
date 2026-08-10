@@ -1,10 +1,17 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
-import { createDatabase } from "@analyze-music/database";
+import { appSettings, createDatabase } from "@analyze-music/database";
 
 import { buildApp } from "./app.js";
 import { createBailianAnalyzer } from "./services/bailian-analyzer.js";
+import { createBailianCliAnalyzer } from "./services/bailian-cli-analyzer.js";
+import { createDeterministicAnalyzer } from "./services/deterministic-analyzer.js";
+import {
+  createFeishuLibraryProvisioner,
+  createFeishuOpenApiExporter
+} from "./services/feishu-exporter.js";
+import { createFeishuSyncService } from "./services/feishu-sync-service.js";
 
 const databaseUrl = process.env["DATABASE_URL"] ?? "file:data/analyze-music.db";
 if (databaseUrl.startsWith("file:")) {
@@ -12,10 +19,43 @@ if (databaseUrl.startsWith("file:")) {
 }
 
 const database = await createDatabase({ url: databaseUrl });
+const persistedSettings = new Map(
+  (await database.db.select().from(appSettings)).map((setting) => [setting.key, setting.value])
+);
+const feishuAppId = process.env["FEISHU_APP_ID"];
+const feishuAppSecret = process.env["FEISHU_APP_SECRET"];
+const feishuAppToken = process.env["FEISHU_APP_TOKEN"] ?? persistedSettings.get("feishuAppToken");
+const feishuTableId = process.env["FEISHU_TABLE_ID"] ?? persistedSettings.get("feishuTableId");
+const feishuSyncService =
+  feishuAppId && feishuAppSecret && feishuAppToken && feishuTableId
+    ? createFeishuSyncService({
+        appToken: feishuAppToken,
+        database,
+        exporter: createFeishuOpenApiExporter({
+          appId: feishuAppId,
+          appSecret: feishuAppSecret,
+          appToken: feishuAppToken,
+          tableId: feishuTableId
+        }),
+        tableId: feishuTableId
+      })
+    : undefined;
 const app = await buildApp({
-  analyzer: createBailianAnalyzer({ apiKey: process.env["BAILIAN_API_KEY"] }),
+  analyzer: process.env["BAILIAN_API_KEY"]
+    ? createBailianAnalyzer({
+        apiKey: process.env["BAILIAN_API_KEY"],
+        baseUrl: process.env["BAILIAN_BASE_URL"],
+        model: process.env["BAILIAN_MODEL"]
+      })
+    : createBailianCliAnalyzer(),
   database,
-  processAnalysisImmediately: true,
+  featureAnalyzer: createDeterministicAnalyzer(),
+  feishuLibraryProvisioner:
+    feishuAppId && feishuAppSecret
+      ? createFeishuLibraryProvisioner({ appId: feishuAppId, appSecret: feishuAppSecret })
+      : undefined,
+  feishuSyncService,
+  processAnalysisImmediately: false,
   storageRoot: process.env["MUSIC_STORAGE_PATH"] ?? "data/music"
 });
 

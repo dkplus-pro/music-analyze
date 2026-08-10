@@ -1,0 +1,193 @@
+import { createServer, type Server } from "node:http";
+import { act } from "react";
+
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { App } from "../src/App";
+
+let server: Server;
+let apiBaseUrl: string;
+const receivedRequests: Array<{ method?: string; pathname: string }> = [];
+
+beforeAll(async () => {
+  server = createServer((request, response) => {
+    const url = new URL(request.url ?? "/", "http://127.0.0.1");
+    receivedRequests.push({ method: request.method, pathname: url.pathname });
+    response.setHeader("content-type", "application/json");
+
+    if (request.method === "GET" && url.pathname === "/api/music") {
+      response.end(
+        JSON.stringify({
+          items: [
+            {
+              analysisStatus: "FAILED",
+              cinematicScore: 8,
+              durationMs: 156000,
+              format: "mp3",
+              id: "track-1",
+              primaryEmotion: "Nostalgic",
+              title: "Remember Me"
+            }
+          ],
+          total: 1
+        })
+      );
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/analysis-jobs") {
+      response.end(JSON.stringify([{ id: "job-1", status: "FAILED", trackId: "track-1" }]));
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/feishu/status") {
+      response.end(
+        JSON.stringify({
+          canCreate: false,
+          configured: false,
+          failed: 0,
+          lastSyncedAt: null,
+          synced: 0
+        })
+      );
+      return;
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/analysis-jobs/job-1/retry") {
+      response.statusCode = 202;
+      response.end(JSON.stringify({ id: "job-1", status: "COMPLETED" }));
+      return;
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/import-sessions") {
+      response.statusCode = 201;
+      response.end(
+        JSON.stringify({
+          counts: {
+            completed: 0,
+            duplicate: 0,
+            failed: 0,
+            imported: 0,
+            pending: 0,
+            total: 0,
+            uploading: 0
+          },
+          id: "session-1",
+          status: "SCANNING"
+        })
+      );
+      return;
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/import-sessions/session-1/manifest") {
+      response.end(
+        JSON.stringify({
+          accepted: 1,
+          counts: {
+            completed: 0,
+            duplicate: 0,
+            failed: 0,
+            imported: 0,
+            pending: 1,
+            total: 1,
+            uploading: 0
+          },
+          id: "session-1",
+          rejected: 0,
+          status: "IMPORTING"
+        })
+      );
+      return;
+    }
+
+    if (
+      request.method === "POST" &&
+      url.pathname === "/api/import-sessions/session-1/files/upload-0"
+    ) {
+      response.statusCode = 200;
+      response.end(JSON.stringify({ duplicateOf: "track-1", kind: "DUPLICATE" }));
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/import-jobs/session-1") {
+      response.end(
+        JSON.stringify({
+          counts: {
+            completed: 1,
+            duplicate: 1,
+            failed: 0,
+            imported: 0,
+            pending: 0,
+            total: 1,
+            uploading: 0
+          },
+          id: "session-1",
+          status: "COMPLETED"
+        })
+      );
+      return;
+    }
+
+    response.statusCode = 404;
+    response.end(JSON.stringify({ error: "not found" }));
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Expected the test server to listen on a TCP port");
+  }
+  apiBaseUrl = `http://127.0.0.1:${address.port}/api`;
+});
+
+afterAll(async () => {
+  await new Promise<void>((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve()))
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  receivedRequests.length = 0;
+});
+
+describe("music management page", () => {
+  it("retries a failed analysis job", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    expect(screen.getByLabelText("按叙事筛选")).toBeTruthy();
+    expect(screen.getByLabelText("按电影风格筛选")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "重新尝试" }));
+
+    await waitFor(() => {
+      expect(receivedRequests).toContainEqual({
+        method: "POST",
+        pathname: "/api/analysis-jobs/job-1/retry"
+      });
+    });
+  });
+
+  it("shows duplicate import feedback", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    await user.click(screen.getByRole("button", { name: "导入音乐" }));
+    expect(screen.getByRole("button", { name: "选择文件夹" })).toBeTruthy();
+    await user.upload(
+      screen.getByLabelText("导入音频"),
+      new File(["audio"], "remember-me.mp3", { type: "audio/mpeg" })
+    );
+
+    expect(await screen.findByText("已存在：该音乐的内容哈希已在资料库中。")).toBeTruthy();
+    expect(screen.getByLabelText("导入进度")).toBeTruthy();
+  });
+});
+
+async function renderApp() {
+  await act(async () => {
+    render(<App apiBaseUrl={apiBaseUrl} />);
+  });
+}

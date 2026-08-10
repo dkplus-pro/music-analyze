@@ -1,17 +1,26 @@
 import { randomUUID } from "node:crypto";
 
 import { analysisResultSchema } from "@analyze-music/music-domain";
-import { analysisJobs, musicAnalysis, musicTracks, type Database } from "@analyze-music/database";
+import {
+  analysisJobs,
+  musicAnalysis,
+  musicFeatures,
+  musicSegments,
+  musicTracks,
+  type Database
+} from "@analyze-music/database";
 import { eq, sql } from "drizzle-orm";
 
 import type { MusicAnalyzer } from "./analysis-service.js";
+import type { DeterministicAnalyzer, DeterministicFeatures } from "./deterministic-analyzer.js";
 
 interface AnalysisQueueOptions {
   analyzer: MusicAnalyzer;
   database: Database;
+  featureAnalyzer?: DeterministicAnalyzer;
 }
 
-export function createAnalysisQueue({ analyzer, database }: AnalysisQueueOptions) {
+export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: AnalysisQueueOptions) {
   return {
     enqueue: async (trackId: string) => {
       const id = randomUUID();
@@ -50,15 +59,26 @@ export function createAnalysisQueue({ analyzer, database }: AnalysisQueueOptions
           throw new Error(`Music track ${job.trackId} does not exist`);
         }
 
+        const features = featureAnalyzer
+          ? await featureAnalyzer.analyze(track.managedPath)
+          : undefined;
+        if (features) {
+          await persistFeatures(database, track.id, features);
+        }
+
         await updateStatus(database, job.id, "AI_ANALYZING");
         const result = analysisResultSchema.parse(
           await analyzer.analyze({
             filePath: track.managedPath,
+            features,
             metadata: {
               bitRate: track.bitRate,
+              bpm: features?.bpm ?? track.bpm,
               channels: track.channels,
               durationMs: track.durationMs,
               format: track.format,
+              key: features?.key ?? track.musicalKey,
+              mode: features?.mode ?? track.musicalMode,
               sampleRate: track.sampleRate
             }
           })
@@ -72,9 +92,45 @@ export function createAnalysisQueue({ analyzer, database }: AnalysisQueueOptions
           narrativeFunctions: result.narrativeFunctions,
           cinematicStyles: result.cinematicStyles,
           cinematicScore: result.cinematicScore,
+          analysisVersion: "v1",
+          arousal: result.arousal ?? null,
+          beatEditability: result.beatEditability ?? null,
+          confidence: result.confidence ?? null,
+          cuePoints: result.cuePoints ?? null,
+          dialogueFriendly: result.dialogueFriendly ?? null,
+          endingQuality: result.endingQuality ?? null,
+          epicness: result.epicness ?? null,
+          instrumentation: result.instrumentation ?? [],
+          intimacy: result.intimacy ?? null,
+          loopability: result.loopability ?? null,
+          model: "qwen3.5-omni-plus",
+          montageFriendly: result.montageFriendly ?? null,
+          notRecommendedScenes: result.notRecommendedScenes ?? [],
+          promptVersion: "v1",
+          recommendedScenes: result.recommendedScenes ?? [],
+          scale: result.scale ?? null,
           summary: result.summary,
+          tension: result.tension ?? null,
+          textures: result.textures ?? [],
+          trajectory: result.trajectory ?? null,
+          valence: result.valence ?? null,
           rawAiResult: JSON.stringify(result)
         });
+        await database.db.delete(musicSegments).where(eq(musicSegments.musicId, track.id));
+        if (result.segments?.length) {
+          await database.db.insert(musicSegments).values(
+            result.segments.map((segment) => ({
+              description: segment.description,
+              endMs: segment.endMs,
+              energy: segment.energy ?? null,
+              id: randomUUID(),
+              musicId: track.id,
+              startMs: segment.startMs,
+              tension: segment.tension ?? null,
+              type: segment.type
+            }))
+          );
+        }
         await updateStatus(database, job.id, "COMPLETED");
         return { id: job.id, status: "COMPLETED" as const };
       } catch (error) {
@@ -110,6 +166,51 @@ export function createAnalysisQueue({ analyzer, database }: AnalysisQueueOptions
       return { id: jobId, status: "QUEUED" as const };
     }
   };
+}
+
+async function persistFeatures(
+  database: Database,
+  trackId: string,
+  features: DeterministicFeatures
+) {
+  const now = new Date();
+  await database.db
+    .update(musicTracks)
+    .set({
+      bpm: features.bpm,
+      musicalKey: features.key,
+      musicalMode: features.mode,
+      updatedAt: now
+    })
+    .where(eq(musicTracks.id, trackId));
+  await database.db
+    .insert(musicFeatures)
+    .values({
+      beatPositions: features.beatPositions,
+      bpm: features.bpm,
+      dynamicRange: features.dynamicRange,
+      energyCurve: features.energyCurve,
+      extractor: features.extractor,
+      id: randomUUID(),
+      loudness: features.loudness,
+      musicalKey: features.key,
+      musicalMode: features.mode,
+      musicId: trackId
+    })
+    .onConflictDoUpdate({
+      target: musicFeatures.musicId,
+      set: {
+        beatPositions: features.beatPositions,
+        bpm: features.bpm,
+        dynamicRange: features.dynamicRange,
+        energyCurve: features.energyCurve,
+        extractor: features.extractor,
+        loudness: features.loudness,
+        musicalKey: features.key,
+        musicalMode: features.mode,
+        updatedAt: now
+      }
+    });
 }
 
 async function updateStatus(database: Database, jobId: string, status: string) {

@@ -1,6 +1,36 @@
-# Monorepo Template
+# Music Analyze
 
-A pnpm + Turborepo monorepo template with shared configuration packages, a Modern.js React demo app, CI scripts, tests, and GitHub Pages deployment.
+本地音乐资料库与 AI 电影感分析后台。导入音频后，系统会复制到受管存储、提取元数据、以内容哈希去重；后台以本地 Python/`librosa` 测量 BPM、调性、响度、节拍与能量曲线，再通过 Bailian 分析情绪、叙事、电影化风格、结构段和剪辑适用性。
+
+管理后台包括检索、结构化筛选、单文件或文件夹导入、导入会话 SSE 进度、异步批量分析、波形与结构标记、失败任务重试、音频试听，以及人工主情绪覆盖。
+
+## 启动音乐分析后台
+
+```bash
+pnpm install
+cp .env.example .env
+```
+
+在 `.env` 中填入 `BAILIAN_API_KEY`。本地特征提取默认使用 `python3` 和已安装的 `librosa`；若 Python 路径不同，设置 `MUSIC_ANALYZER_PYTHON`。一条命令同时启动 API 与管理后台：
+
+```bash
+pnpm run dev:music
+```
+
+打开 <http://127.0.0.1:5173> 即为音乐分析管理后台；<http://127.0.0.1:8080> 是仓库保留的 Modern.js 示例页，不是本项目后台。API 位于 <http://127.0.0.1:3001>。
+
+后台通过 Vite 代理访问 API；不需要配置浏览器跨域。优先使用 `.env` 的 `BAILIAN_API_KEY`；若该变量未设置但本机 `bl auth status` 已登录，服务会改用 `bl omni` 上传受管本地音频并完成分析。两者都不可用时，分析任务会明确显示失败并可在配置后重试。
+
+支持的导入格式：MP3、WAV、FLAC、M4A、AAC、OGG。运行数据会写入 `apps/node-service/data/`（或 `.env` 指定的位置）并已被 Git 忽略。
+
+## 接口概览
+
+- `POST /api/import`：浏览器 multipart 音频上传；也保留 JSON `sourcePath` 导入，便于本地自动化。
+- `POST /api/import-sessions`、`POST /api/import-sessions/:id/manifest`、`POST /api/import-sessions/:id/files/:clientId`：受管批量导入；`GET /api/import-jobs/:id/events` 提供 SSE 进度。
+- `GET /api/music`：返回音轨、最新分析、有效主情绪和分析状态；支持 `search`、`primaryEmotion`、`status`、`narrative`、`cinematicStyle`、`minCinematicScore`、`minDialogueFriendly` 与 `trajectory`。
+- `POST /api/music/:id/analyze`、`POST /api/music/batch-analyze` 与 `POST /api/analysis-jobs/:id/retry`：提交单首、批量或重试分析。服务启动后会用本地队列异步处理。
+- `GET /api/music/:id/audio`：支持 HTTP Range 的音频试听；`GET /api/music/:id/waveform` 返回渲染波形所需峰值。
+- `GET /api/feishu/status`、`POST /api/feishu/library` 和 `POST /api/feishu/sync`：连接、创建或同步飞书多维表格。仅填写 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 时，后台可创建一个包含音乐字段的新库并保存非敏感的库/表 ID；同时填写 `FEISHU_APP_TOKEN`、`FEISHU_TABLE_ID` 可连接既有库。未配置时后台会清楚显示为未连接且不会发起外部请求。
 
 ## GitHub Pages
 

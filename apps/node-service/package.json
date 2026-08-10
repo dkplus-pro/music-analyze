@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "dev": "pnpm run build && pnpm run start",
     "lint": "eslint src tests --max-warnings=0",
+    "start": "node --env-file-if-exists=../../.env dist/main.js",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
@@ -13,6 +15,7 @@
     "@analyze-music/contracts": "workspace:*",
     "@analyze-music/database": "workspace:*",
     "@analyze-music/music-domain": "workspace:*",
+    "@fastify/multipart": "^9.4.0",
     "drizzle-orm": "^0.45.2",
     "fastify": "^5.11.3"
   },

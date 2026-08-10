@@ -4,8 +4,13 @@ import { extname } from "node:path";
 import {
   analysisResultSchema,
   cinematicStyleValues,
+  instrumentationValues,
   narrativeFunctionValues,
   primaryEmotionValues,
+  sceneTagValues,
+  segmentTypeValues,
+  textureValues,
+  trajectoryValues,
   type AnalysisResult
 } from "@analyze-music/music-domain";
 
@@ -146,4 +151,4 @@ function audioMimeType(filePath: string) {
   );
 }
 
-const analysisInstruction = `Analyze this music for cinematic editing. Return JSON only with primaryEmotion, secondaryEmotions, narrativeFunctions, cinematicStyles, cinematicScore, and summary.\nAllowed primaryEmotion values: ${primaryEmotionValues.join(", ")}.\nAllowed narrativeFunctions: ${narrativeFunctionValues.join(", ")}.\nAllowed cinematicStyles: ${cinematicStyleValues.join(", ")}.\ncinematicScore must be an integer from 1 to 10.`;
+export const analysisInstruction = `Analyze this music for cinematic editing. Return one JSON object only; never use Markdown. Include primaryEmotion, secondaryEmotions, valence (-5 to 5), arousal (1-10), tension (1-10), narrativeFunctions, cinematicStyles, cinematicScore (1-10), scale (1-10), epicness (1-10), intimacy (1-10), instrumentation, textures, trajectory, dialogueFriendly (1-10), montageFriendly (1-10), beatEditability (1-10), loopability (1-10), endingQuality (1-10), recommendedScenes, notRecommendedScenes, cuePoints, segments, confidence (0-1), and summary. Cue-point keys are introEndMs, themeStartMs, buildStartMs, climaxStartMs, peakMs, dropMs, outroStartMs; use integer milliseconds only when the moment exists. Each segment is {type,startMs,endMs,energy?,tension?,description}; never create overlapping or zero-length segments.\nAllowed primaryEmotion values: ${primaryEmotionValues.join(", ")}.\nAllowed narrativeFunctions: ${narrativeFunctionValues.join(", ")}.\nAllowed cinematicStyles: ${cinematicStyleValues.join(", ")}.\nAllowed instrumentation values: ${instrumentationValues.join(", ")}.\nAllowed texture values: ${textureValues.join(", ")}.\nAllowed trajectory values: ${trajectoryValues.join(", ")}.\nAllowed scene values: ${sceneTagValues.join(", ")}.\nAllowed segment types: ${segmentTypeValues.join(", ")}.`;

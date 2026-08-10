@@ -8,6 +8,7 @@ module.exports = {
   ],
   testEnvironment: "node",
   testMatch: ["<rootDir>/tests/jest/**/*.test.cjs"],
+  modulePathIgnorePatterns: ["<rootDir>/.omx/", "<rootDir>/.worktrees/"],
   verbose: true,
   watchPathIgnorePatterns: ["<rootDir>/.omx/"]
 };

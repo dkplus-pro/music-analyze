@@ -37,6 +37,9 @@ async function initializeSchema(client: Client) {
       sample_rate INTEGER,
       bit_rate INTEGER,
       channels INTEGER,
+      bpm REAL,
+      musical_key TEXT,
+      musical_mode TEXT,
       manual_primary_emotion TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
@@ -51,11 +54,61 @@ async function initializeSchema(client: Client) {
       narrative_functions TEXT NOT NULL,
       cinematic_styles TEXT NOT NULL,
       cinematic_score INTEGER NOT NULL,
+      analysis_version TEXT,
+      model TEXT,
+      prompt_version TEXT,
+      valence REAL,
+      arousal INTEGER,
+      tension INTEGER,
+      scale INTEGER,
+      epicness INTEGER,
+      intimacy INTEGER,
+      instrumentation TEXT,
+      textures TEXT,
+      trajectory TEXT,
+      dialogue_friendly INTEGER,
+      montage_friendly INTEGER,
+      beat_editability INTEGER,
+      loopability INTEGER,
+      ending_quality INTEGER,
+      recommended_scenes TEXT,
+      not_recommended_scenes TEXT,
+      cue_points TEXT,
+      confidence REAL,
       summary TEXT NOT NULL,
       raw_ai_result TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS music_segments (
+      id TEXT PRIMARY KEY NOT NULL,
+      music_id TEXT NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+      start_ms INTEGER NOT NULL,
+      end_ms INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      energy INTEGER,
+      tension INTEGER,
+      description TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS music_features (
+      id TEXT PRIMARY KEY NOT NULL,
+      music_id TEXT NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+      bpm REAL,
+      musical_key TEXT,
+      musical_mode TEXT,
+      loudness REAL,
+      dynamic_range REAL,
+      beat_positions TEXT,
+      energy_curve TEXT,
+      extractor TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS music_features_music_id_unique ON music_features(music_id);
 
     CREATE TABLE IF NOT EXISTS analysis_jobs (
       id TEXT PRIMARY KEY NOT NULL,
@@ -88,5 +141,70 @@ async function initializeSchema(client: Client) {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS feishu_sync_records (
+      id TEXT PRIMARY KEY NOT NULL,
+      music_id TEXT NOT NULL REFERENCES music_tracks(id) ON DELETE CASCADE,
+      base_token TEXT NOT NULL,
+      table_id TEXT NOT NULL,
+      record_id TEXT,
+      local_updated_at INTEGER NOT NULL,
+      last_synced_at INTEGER,
+      sync_status TEXT NOT NULL,
+      error_message TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS feishu_sync_records_music_table_unique ON feishu_sync_records(music_id, table_id);
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY NOT NULL,
+      value TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
+
+  await ensureColumns(client, "music_tracks", [
+    ["bpm", "REAL"],
+    ["musical_key", "TEXT"],
+    ["musical_mode", "TEXT"]
+  ]);
+  await ensureColumns(client, "music_analysis", [
+    ["analysis_version", "TEXT"],
+    ["model", "TEXT"],
+    ["prompt_version", "TEXT"],
+    ["valence", "REAL"],
+    ["arousal", "INTEGER"],
+    ["tension", "INTEGER"],
+    ["scale", "INTEGER"],
+    ["epicness", "INTEGER"],
+    ["intimacy", "INTEGER"],
+    ["instrumentation", "TEXT"],
+    ["textures", "TEXT"],
+    ["trajectory", "TEXT"],
+    ["dialogue_friendly", "INTEGER"],
+    ["montage_friendly", "INTEGER"],
+    ["beat_editability", "INTEGER"],
+    ["loopability", "INTEGER"],
+    ["ending_quality", "INTEGER"],
+    ["recommended_scenes", "TEXT"],
+    ["not_recommended_scenes", "TEXT"],
+    ["cue_points", "TEXT"],
+    ["confidence", "REAL"]
+  ]);
+}
+
+async function ensureColumns(
+  client: Client,
+  table: "music_analysis" | "music_tracks",
+  columns: Array<[string, string]>
+) {
+  const current = await client.execute(`PRAGMA table_info(${table})`);
+  const columnNames = new Set(current.rows.map((row) => String(row["name"])));
+  for (const [name, type] of columns) {
+    if (!columnNames.has(name)) {
+      await client.execute(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    }
+  }
 }

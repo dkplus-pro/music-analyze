@@ -17,7 +17,15 @@ export const musicTrackSchema = z.object({
   durationMs: z.number().int().nullable(),
   primaryEmotion: analysisResultSchema.shape.primaryEmotion.nullable(),
   cinematicScore: z.number().int().min(1).max(10).nullable(),
-  analysisStatus: z.enum(["NONE", "QUEUED", "PROCESSING", "COMPLETED", "FAILED"])
+  analysisStatus: z.enum([
+    "NONE",
+    "QUEUED",
+    "EXTRACTING",
+    "AI_ANALYZING",
+    "VALIDATING",
+    "COMPLETED",
+    "FAILED"
+  ])
 });
 
 export const patchMusicRequestSchema = z
