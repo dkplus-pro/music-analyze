@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { act } from "react";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { App } from "../src/App";
@@ -10,6 +10,34 @@ import { App } from "../src/App";
 let server: Server;
 let apiBaseUrl: string;
 const receivedRequests: Array<{ method?: string; pathname: string }> = [];
+const musicQueries: string[] = [];
+const track = {
+  analysisStatus: "FAILED",
+  cinematicScore: 8,
+  cinematicStyles: ["Drama"],
+  durationMs: 156000,
+  features: {
+    beatPositions: [0, 1],
+    bpm: 88,
+    dynamicRange: 12,
+    energyCurve: [0.1, 0.8],
+    extractor: "librosa",
+    loudness: -16,
+    musicalKey: "C",
+    musicalMode: "major"
+  },
+  format: "mp3",
+  id: "track-1",
+  instrumentation: ["Piano", "Strings"],
+  narrativeFunctions: ["Memory"],
+  primaryEmotion: "Nostalgic",
+  recommendedScenes: ["人物回忆"],
+  secondaryEmotions: ["Warm"],
+  summary: "Warm piano memory cue",
+  textures: ["Warm", "Intimate"],
+  title: "Remember Me",
+  trajectory: "Slow Build"
+};
 
 beforeAll(async () => {
   server = createServer((request, response) => {
@@ -18,22 +46,18 @@ beforeAll(async () => {
     response.setHeader("content-type", "application/json");
 
     if (request.method === "GET" && url.pathname === "/api/music") {
+      musicQueries.push(url.search);
       response.end(
         JSON.stringify({
-          items: [
-            {
-              analysisStatus: "FAILED",
-              cinematicScore: 8,
-              durationMs: 156000,
-              format: "mp3",
-              id: "track-1",
-              primaryEmotion: "Nostalgic",
-              title: "Remember Me"
-            }
-          ],
-          total: 1
+          items: [track],
+          total: 26
         })
       );
+      return;
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/music/track-1") {
+      response.end(JSON.stringify(track));
       return;
     }
 
@@ -151,6 +175,7 @@ afterAll(async () => {
 afterEach(() => {
   cleanup();
   receivedRequests.length = 0;
+  musicQueries.length = 0;
 });
 
 describe("music management page", () => {
@@ -183,6 +208,34 @@ describe("music management page", () => {
 
     expect(await screen.findByText("已存在：该音乐的内容哈希已在资料库中。")).toBeTruthy();
     expect(screen.getByLabelText("导入进度")).toBeTruthy();
+  });
+
+  it("requests music one page at a time", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    await waitFor(() => expect(musicQueries).toContain("?limit=25&offset=0"));
+    await user.click(screen.getByRole("button", { name: "下一页" }));
+
+    await waitFor(() => expect(musicQueries).toContain("?limit=25&offset=25"));
+  });
+
+  it("shows analyzed detail fields and values in Chinese", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    await user.click(await screen.findByRole("button", { name: /Remember Me/ }));
+
+    const inspector = await screen.findByLabelText("音轨详情");
+    expect(within(inspector).getByText("速度 / 调性")).toBeTruthy();
+    expect(
+      within(inspector).getByText(
+        (content, element) => element?.tagName === "DD" && content === "怀旧"
+      )
+    ).toBeTruthy();
+    expect(within(inspector).getByText("记忆")).toBeTruthy();
+    expect(within(inspector).getByText("剧情电影")).toBeTruthy();
+    expect(within(inspector).getByText("缓慢渐强")).toBeTruthy();
   });
 
   it("does not keep polling when every analysis job has reached a terminal state", async () => {

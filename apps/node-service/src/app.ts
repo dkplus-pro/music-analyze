@@ -394,6 +394,13 @@ export async function buildApp({
     if (!(await findTrack(database, trackId))) {
       return reply.code(404).send({ error: "Music track not found" });
     }
+    const latestJob = await findLatestAnalysisJob(database, trackId);
+    if (latestJob?.status === "COMPLETED") {
+      return reply.code(409).send({ error: "Music has already been analyzed successfully" });
+    }
+    if (latestJob && isActiveAnalysisStatus(latestJob.status)) {
+      return reply.code(409).send({ error: "Music analysis is already in progress" });
+    }
     const job = await analysisQueue.enqueue(trackId);
     const outcome = processAnalysisImmediately ? await analysisQueue.processNext() : job;
     return reply.code(202).send(outcome ?? job);
@@ -417,7 +424,15 @@ export async function buildApp({
     if (requestedIds && tracks.length !== new Set(requestedIds).size) {
       return reply.code(404).send({ error: "One or more music tracks were not found" });
     }
-    const jobs = await Promise.all(tracks.map((track) => analysisQueue.enqueue(track.id)));
+    const latestJobs = await findLatestAnalysisJobs(
+      database,
+      tracks.map((track) => track.id)
+    );
+    const tracksToAnalyze = tracks.filter((track) => {
+      const latestJob = latestJobs.get(track.id);
+      return latestJob?.status !== "COMPLETED" && !isActiveAnalysisStatus(latestJob?.status);
+    });
+    const jobs = await Promise.all(tracksToAnalyze.map((track) => analysisQueue.enqueue(track.id)));
     if (processAnalysisImmediately) {
       for (let processed = 0; processed < jobs.length; processed += 1) {
         await analysisQueue.processNext();
@@ -425,7 +440,9 @@ export async function buildApp({
     } else {
       void processQueuedJobs();
     }
-    return reply.code(202).send({ queued: jobs.length, jobs });
+    return reply
+      .code(202)
+      .send({ jobs, queued: jobs.length, skipped: tracks.length - jobs.length });
   });
 
   app.get("/api/analysis-jobs", async () => database.db.select().from(analysisJobs));
@@ -551,23 +568,35 @@ async function enrichTracks(
     return {
       ...track,
       analysisStatus: job?.status ?? "NONE",
+      arousal: includeDetails ? (analysis?.arousal ?? null) : undefined,
+      beatEditability: includeDetails ? (analysis?.beatEditability ?? null) : undefined,
       cinematicScore: analysis?.cinematicScore ?? null,
       cinematicStyles: analysis?.cinematicStyles ?? [],
       bpm: track.bpm ?? latestFeaturesByTrack.get(track.id)?.bpm ?? null,
+      confidence: includeDetails ? (analysis?.confidence ?? null) : undefined,
+      cuePoints: includeDetails ? (analysis?.cuePoints ?? null) : undefined,
       dialogueFriendly: analysis?.dialogueFriendly ?? null,
+      endingQuality: includeDetails ? (analysis?.endingQuality ?? null) : undefined,
+      epicness: includeDetails ? (analysis?.epicness ?? null) : undefined,
       features: includeDetails ? (latestFeaturesByTrack.get(track.id) ?? null) : undefined,
       instrumentation: analysis?.instrumentation ?? [],
+      intimacy: includeDetails ? (analysis?.intimacy ?? null) : undefined,
+      loopability: includeDetails ? (analysis?.loopability ?? null) : undefined,
       montageFriendly: analysis?.montageFriendly ?? null,
       narrativeFunctions: analysis?.narrativeFunctions ?? [],
       musicalKey: track.musicalKey ?? latestFeaturesByTrack.get(track.id)?.musicalKey ?? null,
       musicalMode: track.musicalMode ?? latestFeaturesByTrack.get(track.id)?.musicalMode ?? null,
+      notRecommendedScenes: includeDetails ? (analysis?.notRecommendedScenes ?? []) : undefined,
       primaryEmotion: track.manualPrimaryEmotion ?? analysis?.primaryEmotion ?? null,
       recommendedScenes: analysis?.recommendedScenes ?? [],
+      scale: includeDetails ? (analysis?.scale ?? null) : undefined,
       secondaryEmotions: analysis?.secondaryEmotions ?? [],
       segments: includeDetails ? (segmentsByTrack.get(track.id) ?? []) : undefined,
       summary: analysis?.summary ?? null,
+      tension: includeDetails ? (analysis?.tension ?? null) : undefined,
       textures: analysis?.textures ?? [],
-      trajectory: analysis?.trajectory ?? null
+      trajectory: analysis?.trajectory ?? null,
+      valence: includeDetails ? (analysis?.valence ?? null) : undefined
     };
   });
 }
@@ -581,6 +610,35 @@ function latestBy<T extends { createdAt: Date }>(items: T[], key: (item: T) => s
     }
   }
   return latest;
+}
+
+async function findLatestAnalysisJob(database: Database, trackId: string) {
+  const jobs = await database.db
+    .select()
+    .from(analysisJobs)
+    .where(eq(analysisJobs.trackId, trackId))
+    .orderBy(desc(analysisJobs.createdAt))
+    .limit(1);
+  return jobs[0];
+}
+
+async function findLatestAnalysisJobs(database: Database, trackIds: string[]) {
+  if (trackIds.length === 0) return new Map<string, typeof analysisJobs.$inferSelect>();
+  const jobs = await database.db
+    .select()
+    .from(analysisJobs)
+    .where(inArray(analysisJobs.trackId, trackIds))
+    .orderBy(desc(analysisJobs.createdAt));
+  return latestBy(jobs, (job) => job.trackId);
+}
+
+function isActiveAnalysisStatus(status: string | undefined) {
+  return (
+    status === "QUEUED" ||
+    status === "EXTRACTING" ||
+    status === "AI_ANALYZING" ||
+    status === "VALIDATING"
+  );
 }
 
 function withinRange(

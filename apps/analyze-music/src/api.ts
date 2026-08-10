@@ -7,28 +7,41 @@ export interface AnalysisJob {
 
 export interface MusicTrack {
   analysisStatus: "NONE" | AnalysisJob["status"];
+  arousal?: number | null;
+  beatEditability?: number | null;
   bpm?: number | null;
   cinematicScore: number | null;
   cinematicStyles?: string[];
+  confidence?: number | null;
+  cuePoints?: Record<string, number> | null;
   dialogueFriendly?: number | null;
+  endingQuality?: number | null;
+  epicness?: number | null;
   durationMs: number | null;
   features?: DeterministicFeatures | null;
   format: string;
   id: string;
   instrumentation?: string[];
+  intimacy?: number | null;
+  loopability?: number | null;
   manualPrimaryEmotion: string | null;
   montageFriendly?: number | null;
   musicalKey?: string | null;
   musicalMode?: string | null;
   narrativeFunctions?: string[];
+  notRecommendedScenes?: string[];
   originalFilename?: string;
   primaryEmotion: string | null;
   recommendedScenes?: string[];
+  scale?: number | null;
+  secondaryEmotions?: string[];
   segments?: MusicSegment[];
   summary?: string | null;
+  tension?: number | null;
   textures?: string[];
   title: string;
   trajectory?: string | null;
+  valence?: number | null;
 }
 
 export interface MusicSegment {
@@ -46,9 +59,9 @@ export interface DeterministicFeatures {
   dynamicRange: number | null;
   energyCurve: number[] | null;
   extractor: string;
-  key: string | null;
+  musicalKey: string | null;
   loudness: number | null;
-  mode: string | null;
+  musicalMode: string | null;
 }
 
 export interface AudioWaveform {
@@ -99,12 +112,18 @@ export interface MusicFilters {
 export class MusicApi {
   constructor(private readonly baseUrl: string) {}
 
-  async listMusic(filters: MusicFilters) {
+  async listMusic(filters: MusicFilters, page: { limit: number; offset: number }) {
     const query = new URLSearchParams();
     for (const [name, value] of Object.entries(filters)) {
       if (value) query.set(name, value);
     }
+    query.set("limit", String(page.limit));
+    query.set("offset", String(page.offset));
     return this.request<MusicListResponse>(`/music${query.size ? `?${query}` : ""}`);
+  }
+
+  async getMusic(trackId: string) {
+    return this.request<MusicTrack>(`/music/${trackId}`);
   }
 
   async listJobs() {
@@ -170,11 +189,14 @@ export class MusicApi {
   }
 
   async batchAnalyze(trackIds?: string[]) {
-    return this.request<{ jobs: AnalysisJob[]; queued: number }>("/music/batch-analyze", {
-      body: JSON.stringify(trackIds ? { trackIds } : {}),
-      headers: { "content-type": "application/json" },
-      method: "POST"
-    });
+    return this.request<{ jobs: AnalysisJob[]; queued: number; skipped: number }>(
+      "/music/batch-analyze",
+      {
+        body: JSON.stringify(trackIds ? { trackIds } : {}),
+        headers: { "content-type": "application/json" },
+        method: "POST"
+      }
+    );
   }
 
   async feishuStatus() {

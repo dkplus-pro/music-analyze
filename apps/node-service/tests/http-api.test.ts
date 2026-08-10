@@ -255,6 +255,20 @@ describe("music HTTP API", () => {
     expect(
       (await app.inject({ method: "GET", url: "/api/music?primaryEmotion=Warm" })).json()
     ).toMatchObject({ items: [{ id: trackId }], total: 1 });
+
+    const repeated = await app.inject({ method: "POST", url: `/api/music/${trackId}/analyze` });
+    expect(repeated.statusCode).toBe(409);
+    expect(repeated.json()).toMatchObject({
+      error: "Music has already been analyzed successfully"
+    });
+
+    const repeatedBatch = await app.inject({
+      method: "POST",
+      payload: { trackIds: [trackId] },
+      url: "/api/music/batch-analyze"
+    });
+    expect(repeatedBatch.statusCode).toBe(202);
+    expect(repeatedBatch.json()).toMatchObject({ jobs: [], queued: 0, skipped: 1 });
   });
 
   it("queues a selected batch of tracks through one endpoint", async () => {

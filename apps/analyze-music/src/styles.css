@@ -337,10 +337,13 @@ h2 {
   color: #d6c5a6;
   font-weight: 500;
 }
-.track-table {
-  overflow: hidden;
+.track-scroll {
+  overflow-x: auto;
   border: 1px solid #34352f;
   background: rgb(24 25 22 / 64%);
+}
+.track-table {
+  min-width: 1040px;
 }
 .track-row {
   display: grid;
@@ -410,6 +413,34 @@ h2 {
   background: transparent;
   color: #d1ad6a;
   font-size: 11px;
+}
+.row-complete {
+  color: #8e9980;
+  font-size: 11px;
+}
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0 0;
+  color: #908b7e;
+  font-size: 11px;
+}
+.pagination div {
+  display: flex;
+  gap: 8px;
+}
+.pagination button {
+  min-width: 72px;
+  min-height: 32px;
+  border: 1px solid #4e4d43;
+  background: #1c1d1a;
+  color: #d7d0c0;
+}
+.pagination button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
 }
 .status {
   width: max-content;
@@ -491,6 +522,38 @@ h2 {
   color: #969082;
   font-family: inherit;
   font-size: 11px;
+}
+.analysis-summary,
+.analysis-segments {
+  margin: 20px 0 0;
+  padding: 14px;
+  border: 1px solid #393a34;
+  color: #c9c1b2;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.analysis-segments h3 {
+  margin: 0 0 8px;
+  color: #cfa965;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+.analysis-segments p {
+  margin: 0;
+  padding: 9px 0;
+  border-top: 1px solid #34352f;
+}
+.analysis-segments p:first-of-type {
+  border-top: 0;
+}
+.analysis-segments b {
+  color: #e1bd78;
+  font-weight: 500;
+}
+.analysis-segments small {
+  display: block;
+  color: #928c7f;
 }
 .edit-field {
   margin-top: 24px;
@@ -587,7 +650,7 @@ h2 {
   .advanced-filters > span {
     padding-bottom: 0;
   }
-  .track-table {
+  .track-scroll {
     overflow-x: auto;
   }
   .track-row {
