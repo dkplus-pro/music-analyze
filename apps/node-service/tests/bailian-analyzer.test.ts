@@ -45,6 +45,7 @@ describe("Bailian analyzer", () => {
     expect(requestBody).toContain("data:audio/mpeg;base64,");
     expect(requestBody).toContain("instrumentation");
     expect(requestBody).toContain("cuePoints");
+    expect(requestBody).toContain("Simplified Chinese");
   });
 
   it("rejects an unsupported taxonomy value inside fenced JSON", async () => {

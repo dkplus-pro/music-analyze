@@ -8,13 +8,7 @@ import {
   useQueryClient
 } from "@tanstack/react-query";
 
-import {
-  MusicApi,
-  type AudioWaveform,
-  type ImportSessionSnapshot,
-  type MusicFilters,
-  type MusicTrack
-} from "./api";
+import { MusicApi, type ImportSessionSnapshot, type MusicFilters, type MusicTrack } from "./api";
 import { useInterfaceStore } from "./store";
 
 const emotionOptions = [
@@ -91,7 +85,7 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
         ? 2_000
         : false
   });
-  const jobsQuery = useQuery({
+  useQuery({
     queryFn: () => api.listJobs(),
     queryKey: ["analysis-jobs"],
     refetchInterval: (query) =>
@@ -109,14 +103,6 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
     ]);
   };
 
-  const retryMutation = useMutation({
-    mutationFn: api.retry.bind(api),
-    onError: (error) => setNotice(error instanceof Error ? error.message : "重试失败"),
-    onSuccess: async () => {
-      setNotice("已重新提交分析任务。");
-      await refresh();
-    }
-  });
   const analyzeMutation = useMutation({
     mutationFn: api.analyze.bind(api),
     onError: (error) => setNotice(error instanceof Error ? error.message : "分析任务创建失败"),
@@ -162,7 +148,7 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
       setNotice(
         result.counts.duplicate > 0 && result.counts.imported === 0
           ? "已存在：该音乐的内容哈希已在资料库中。"
-          : "已导入：音频正在等待分析。"
+          : "已导入并提交分析，完成后会自动清理音频文件。"
       );
       await refresh();
     }
@@ -171,7 +157,6 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
   const tracks = musicQuery.data?.items ?? [];
   const totalPages = Math.max(1, Math.ceil((musicQuery.data?.total ?? 0) / pageSize));
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? null;
-  const jobsByTrack = new Map((jobsQuery.data ?? []).map((job) => [job.trackId, job]));
   const importFiles = (files: FileList | null) => {
     const audioFiles = Array.from(files ?? []).filter(isSupportedAudioFile);
     if (audioFiles.length === 0) {
@@ -385,7 +370,7 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
               <p className="overline">Managed import</p>
               <h2>将声音带入资料库</h2>
               <p>
-                支持 MP3、WAV、FLAC、M4A、AAC、OGG。系统会复制文件、识别元数据并以内容哈希去重。
+                支持 MP3、WAV、FLAC、M4A、AAC、OGG。系统仅在分析期间临时保存文件，完成后自动清理。
               </p>
             </div>
             <div className="import-actions">
@@ -465,9 +450,7 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
                 <TrackRow
                   key={track.id}
                   index={(page - 1) * pageSize + index + 1}
-                  jobId={jobsByTrack.get(track.id)?.id}
                   onAnalyze={() => analyzeMutation.mutate(track.id)}
-                  onRetry={(jobId) => retryMutation.mutate(jobId)}
                   onSelect={() => setSelectedTrackId(track.id)}
                   track={track}
                 />
@@ -508,16 +491,12 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
 
 function TrackRow({
   index,
-  jobId,
   onAnalyze,
-  onRetry,
   onSelect,
   track
 }: {
   index: number;
-  jobId?: string;
   onAnalyze: () => void;
-  onRetry: (jobId: string) => void;
   onSelect: () => void;
   track: MusicTrack;
 }) {
@@ -550,10 +529,8 @@ function TrackRow({
       <span className="row-actions">
         {track.analysisStatus === "COMPLETED" ? (
           <span className="row-complete">已分析</span>
-        ) : track.analysisStatus === "FAILED" && jobId ? (
-          <button type="button" onClick={() => onRetry(jobId)}>
-            重新尝试
-          </button>
+        ) : track.analysisStatus === "FAILED" ? (
+          <span className="row-complete">请重新导入</span>
         ) : hasActiveAnalysis(track.analysisStatus) ? (
           <span className="row-complete">分析中</span>
         ) : (
@@ -634,119 +611,122 @@ function TrackInspector({
     },
     queryKey: ["music-detail", track?.id]
   });
-  const waveformQuery = useQuery({
-    enabled: track !== null,
-    queryFn: async () => {
-      if (!track) throw new Error("No music track selected");
-      return api.waveform(track.id);
-    },
-    queryKey: ["waveform", track?.id]
-  });
+  useEffect(() => {
+    if (!track) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [track]);
   if (!track) return null;
   const details = detailsQuery.data ?? track;
   return (
-    <aside className="inspector" aria-label="音轨详情">
-      <button className="close-button" type="button" onClick={onClose} aria-label="关闭详情">
-        ×
-      </button>
-      <p className="overline">音乐详情 / {formatAudioFormat(details.format)}</p>
-      <h2>{details.title}</h2>
-      <audio controls src={api.audioUrl(details.id)} />
-      <WaveformTimeline segments={details.segments ?? []} waveform={waveformQuery.data} />
-      <dl>
-        <DetailField label="分析状态" value={statusLabel(details.analysisStatus)} />
-        <DetailField label="音频格式" value={formatAudioFormat(details.format)} />
-        <DetailField label="时长" value={formatDuration(details.durationMs)} />
-        <DetailField
-          label="速度 / 调性"
-          value={`${formatBpm(details.bpm)} · ${formatKey(details.musicalKey, details.musicalMode)}`}
-        />
-        <DetailField
-          label="主情绪"
-          value={toChinese(details.manualPrimaryEmotion ?? details.primaryEmotion ?? "尚未分析")}
-        />
-        <DetailField label="次要情绪" value={translateValues(details.secondaryEmotions)} />
-        <DetailField label="叙事功能" value={translateValues(details.narrativeFunctions)} />
-        <DetailField label="电影风格" value={translateValues(details.cinematicStyles)} />
-        <DetailField label="电影感评分" value={formatScore(details.cinematicScore)} />
-        <DetailField label="发展轨迹" value={toChinese(details.trajectory ?? "—")} />
-        <DetailField label="乐器编制" value={translateValues(details.instrumentation)} />
-        <DetailField label="音色质感" value={translateValues(details.textures)} />
-        <DetailField label="推荐场景" value={translateValues(details.recommendedScenes)} />
-        <DetailField label="不推荐场景" value={translateValues(details.notRecommendedScenes)} />
-        <DetailField label="对白适配度" value={formatScore(details.dialogueFriendly)} />
-        <DetailField label="蒙太奇适配度" value={formatScore(details.montageFriendly)} />
-        <DetailField label="节拍剪辑适配度" value={formatScore(details.beatEditability)} />
-        <DetailField label="循环适配度" value={formatScore(details.loopability)} />
-        <DetailField label="结尾质量" value={formatScore(details.endingQuality)} />
-        <DetailField label="紧张度" value={formatScore(details.tension)} />
-        <DetailField label="唤醒度" value={formatScore(details.arousal)} />
-        <DetailField label="史诗感" value={formatScore(details.epicness)} />
-        <DetailField label="亲密感" value={formatScore(details.intimacy)} />
-        <DetailField label="情绪正负向" value={formatSignedScore(details.valence, 5)} />
-        <DetailField label="分析置信度" value={formatConfidence(details.confidence)} />
-        <DetailField label="提示点" value={formatCuePoints(details.cuePoints)} />
-        <DetailField
-          label="响度"
-          value={
-            details.features?.loudness === null || details.features?.loudness === undefined
-              ? "—"
-              : `${details.features.loudness} 分贝`
-          }
-        />
-        <DetailField
-          label="动态范围"
-          value={
-            details.features?.dynamicRange === null || details.features?.dynamicRange === undefined
-              ? "—"
-              : `${details.features.dynamicRange} 分贝`
-          }
-        />
-        <DetailField
-          label="节拍点数量"
-          value={
-            details.features?.beatPositions ? `${details.features.beatPositions.length} 个` : "—"
-          }
-        />
-        <DetailField
-          label="能量窗口数"
-          value={details.features?.energyCurve ? `${details.features.energyCurve.length} 个` : "—"}
-        />
-      </dl>
-      {details.summary ? <p className="analysis-summary">分析摘要：{details.summary}</p> : null}
-      {details.segments?.length ? (
-        <section className="analysis-segments" aria-label="音乐结构分段">
-          <h3>音乐结构分段</h3>
-          {details.segments.map((segment) => (
-            <p key={`${segment.type}-${segment.startMs}`}>
-              <b>{toChinese(segment.type)}</b> · {formatDuration(segment.startMs)}—
-              {formatDuration(segment.endMs)}
-              {segment.energy ? ` · 能量 ${segment.energy} 分` : ""}
-              {segment.tension ? ` · 紧张 ${segment.tension} 分` : ""}
-              <small>{segment.description}</small>
-            </p>
-          ))}
+    <div className="inspector-layer">
+      <aside aria-label="音轨详情" aria-modal="true" className="inspector" role="dialog">
+        <header className="inspector-head">
+          <div>
+            <p className="overline">音乐详情 / {formatAudioFormat(details.format)}</p>
+            <h2>{details.title}</h2>
+          </div>
+          <button className="close-button" type="button" onClick={onClose} aria-label="关闭详情">
+            ×
+          </button>
+        </header>
+        <dl>
+          <DetailField label="分析状态" value={statusLabel(details.analysisStatus)} />
+          <DetailField label="音频格式" value={formatAudioFormat(details.format)} />
+          <DetailField label="时长" value={formatDuration(details.durationMs)} />
+          <DetailField
+            label="速度 / 调性"
+            value={`${formatBpm(details.bpm)} · ${formatKey(details.musicalKey, details.musicalMode)}`}
+          />
+          <DetailField
+            label="主情绪"
+            value={toChinese(details.manualPrimaryEmotion ?? details.primaryEmotion ?? "尚未分析")}
+          />
+          <DetailField label="次要情绪" value={translateValues(details.secondaryEmotions)} />
+          <DetailField label="叙事功能" value={translateValues(details.narrativeFunctions)} />
+          <DetailField label="电影风格" value={translateValues(details.cinematicStyles)} />
+          <DetailField label="电影感评分" value={formatScore(details.cinematicScore)} />
+          <DetailField label="发展轨迹" value={toChinese(details.trajectory ?? "—")} />
+          <DetailField label="乐器编制" value={translateValues(details.instrumentation)} />
+          <DetailField label="音色质感" value={translateValues(details.textures)} />
+          <DetailField label="推荐场景" value={translateValues(details.recommendedScenes)} />
+          <DetailField label="不推荐场景" value={translateValues(details.notRecommendedScenes)} />
+          <DetailField label="对白适配度" value={formatScore(details.dialogueFriendly)} />
+          <DetailField label="蒙太奇适配度" value={formatScore(details.montageFriendly)} />
+          <DetailField label="节拍剪辑适配度" value={formatScore(details.beatEditability)} />
+          <DetailField label="循环适配度" value={formatScore(details.loopability)} />
+          <DetailField label="结尾质量" value={formatScore(details.endingQuality)} />
+          <DetailField label="紧张度" value={formatScore(details.tension)} />
+          <DetailField label="唤醒度" value={formatScore(details.arousal)} />
+          <DetailField label="史诗感" value={formatScore(details.epicness)} />
+          <DetailField label="亲密感" value={formatScore(details.intimacy)} />
+          <DetailField label="情绪正负向" value={formatSignedScore(details.valence, 5)} />
+          <DetailField label="分析置信度" value={formatConfidence(details.confidence)} />
+          <DetailField label="提示点" value={formatCuePoints(details.cuePoints)} />
+          <DetailField
+            label="响度"
+            value={
+              details.features?.loudness === null || details.features?.loudness === undefined
+                ? "—"
+                : `${details.features.loudness} 分贝`
+            }
+          />
+          <DetailField
+            label="动态范围"
+            value={
+              details.features?.dynamicRange === null ||
+              details.features?.dynamicRange === undefined
+                ? "—"
+                : `${details.features.dynamicRange} 分贝`
+            }
+          />
+          <DetailField
+            label="节拍点数量"
+            value={
+              details.features?.beatPositions ? `${details.features.beatPositions.length} 个` : "—"
+            }
+          />
+          <DetailField
+            label="能量窗口数"
+            value={
+              details.features?.energyCurve ? `${details.features.energyCurve.length} 个` : "—"
+            }
+          />
+        </dl>
+        <section className="analysis-copy" aria-label="分析内容">
+          <p className="analysis-summary">分析摘要：{formatAnalysisSummary(details)}</p>
+          {details.segments?.length ? (
+            <section className="analysis-segments" aria-label="音乐结构分段">
+              <h3>音乐结构分析</h3>
+              {details.segments.map((segment) => (
+                <p key={`${segment.type}-${segment.startMs}`}>{formatSegmentAnalysis(segment)}</p>
+              ))}
+            </section>
+          ) : null}
         </section>
-      ) : null}
-      <label className="select-field edit-field">
-        <span>人工主情绪覆盖</span>
-        <select
-          aria-label="人工主情绪覆盖"
-          defaultValue={details.manualPrimaryEmotion ?? ""}
-          onChange={(event) => {
-            if (event.target.value)
-              updateMutation.mutate({ id: details.id, primaryEmotion: event.target.value });
-          }}
-        >
-          <option value="">使用 AI 判断</option>
-          {emotionOptions.map((option) => (
-            <option key={option} value={option}>
-              {toChinese(option)}
-            </option>
-          ))}
-        </select>
-      </label>
-    </aside>
+        <label className="select-field edit-field">
+          <span>人工主情绪覆盖</span>
+          <select
+            aria-label="人工主情绪覆盖"
+            defaultValue={details.manualPrimaryEmotion ?? ""}
+            onChange={(event) => {
+              if (event.target.value)
+                updateMutation.mutate({ id: details.id, primaryEmotion: event.target.value });
+            }}
+          >
+            <option value="">使用 AI 判断</option>
+            {emotionOptions.map((option) => (
+              <option key={option} value={option}>
+                {toChinese(option)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </aside>
+    </div>
   );
 }
 
@@ -756,39 +736,6 @@ function DetailField({ label, value }: { label: string; value: string }) {
       <dt>{label}</dt>
       <dd>{value || "—"}</dd>
     </div>
-  );
-}
-
-function WaveformTimeline({
-  segments,
-  waveform
-}: {
-  segments: MusicTrack["segments"];
-  waveform?: AudioWaveform;
-}) {
-  if (!waveform) return <p className="waveform-empty">正在读取波形…</p>;
-  const durationMs = waveform.durationMs || 1;
-  return (
-    <section className="waveform" aria-label="音频波形">
-      <svg aria-label="波形图" preserveAspectRatio="none" viewBox="0 0 180 44">
-        {waveform.peaks.map((peak, index) => {
-          const x = (index / Math.max(waveform.peaks.length - 1, 1)) * 180;
-          const height = Math.max(1, peak * 42);
-          return <line key={index} x1={x} x2={x} y1={22 - height / 2} y2={22 + height / 2} />;
-        })}
-      </svg>
-      <div className="cue-markers">
-        {segments?.map((segment) => (
-          <span
-            key={`${segment.type}-${segment.startMs}`}
-            style={{ left: `${Math.min(100, (segment.startMs / durationMs) * 100)}%` }}
-            title={segment.description}
-          >
-            {toChinese(segment.type)}
-          </span>
-        ))}
-      </div>
-    </section>
   );
 }
 
@@ -810,7 +757,7 @@ function statusLabel(status: MusicTrack["analysisStatus"]) {
 }
 
 function formatDuration(milliseconds: number | null) {
-  if (!milliseconds) return "—";
+  if (milliseconds === null || milliseconds === undefined) return "—";
   const seconds = Math.round(milliseconds / 1000);
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
@@ -851,6 +798,24 @@ function formatCuePoints(cuePoints: MusicTrack["cuePoints"]) {
   return Object.entries(cuePoints)
     .map(([name, milliseconds]) => `${toChinese(name)} ${formatDuration(milliseconds)}`)
     .join(" / ");
+}
+
+function formatAnalysisSummary(track: MusicTrack) {
+  const emotion = toChinese(track.manualPrimaryEmotion ?? track.primaryEmotion ?? "平静");
+  const trajectory = toChinese(track.trajectory ?? "平稳");
+  const narrative = translateValues(track.narrativeFunctions);
+  const instruments = translateValues(track.instrumentation);
+  const scenes = translateValues(track.recommendedScenes);
+  const style = translateValues(track.cinematicStyles);
+  return `这是一首以${emotion}为主情绪、${trajectory}发展的音乐。叙事功能侧重${narrative}，以${instruments}为主；适合${scenes}等场景，呈现${style}风格。`;
+}
+
+function formatSegmentAnalysis(segment: NonNullable<MusicTrack["segments"]>[number]) {
+  const measurements = [
+    segment.energy === null || segment.energy === undefined ? "" : `能量 ${segment.energy} 分`,
+    segment.tension === null || segment.tension === undefined ? "" : `紧张度 ${segment.tension} 分`
+  ].filter(Boolean);
+  return `${toChinese(segment.type)}阶段，从 ${formatDuration(segment.startMs)} 至 ${formatDuration(segment.endMs)}。${measurements.length ? `${measurements.join("，")}。` : ""}`;
 }
 
 function formatDate(value: string) {

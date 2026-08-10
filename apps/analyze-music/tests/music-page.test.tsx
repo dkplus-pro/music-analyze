@@ -33,6 +33,16 @@ const track = {
   primaryEmotion: "Nostalgic",
   recommendedScenes: ["人物回忆"],
   secondaryEmotions: ["Warm"],
+  segments: [
+    {
+      description: "Piano opening",
+      endMs: 20_000,
+      energy: 3,
+      startMs: 0,
+      tension: 2,
+      type: "Intro"
+    }
+  ],
   summary: "Warm piano memory cue",
   textures: ["Warm", "Intimate"],
   title: "Remember Me",
@@ -179,20 +189,12 @@ afterEach(() => {
 });
 
 describe("music management page", () => {
-  it("retries a failed analysis job", async () => {
-    const user = userEvent.setup();
+  it("marks failed analysis for re-import after its source file is released", async () => {
     await renderApp();
 
     expect(screen.getByLabelText("按叙事筛选")).toBeTruthy();
     expect(screen.getByLabelText("按电影风格筛选")).toBeTruthy();
-    await user.click(await screen.findByRole("button", { name: "重新尝试" }));
-
-    await waitFor(() => {
-      expect(receivedRequests).toContainEqual({
-        method: "POST",
-        pathname: "/api/analysis-jobs/job-1/retry"
-      });
-    });
+    expect(await screen.findByText("请重新导入")).toBeTruthy();
   });
 
   it("shows duplicate import feedback", async () => {
@@ -220,13 +222,14 @@ describe("music management page", () => {
     await waitFor(() => expect(musicQueries).toContain("?limit=25&offset=25"));
   });
 
-  it("shows analyzed detail fields and values in Chinese", async () => {
+  it("opens details in a scroll-locked dialog with Chinese analysis text", async () => {
     const user = userEvent.setup();
     await renderApp();
 
     await user.click(await screen.findByRole("button", { name: /Remember Me/ }));
 
-    const inspector = await screen.findByLabelText("音轨详情");
+    const inspector = await screen.findByRole("dialog", { name: "音轨详情" });
+    expect(document.body.style.overflow).toBe("hidden");
     expect(within(inspector).getByText("速度 / 调性")).toBeTruthy();
     expect(
       within(inspector).getByText(
@@ -236,6 +239,10 @@ describe("music management page", () => {
     expect(within(inspector).getByText("记忆")).toBeTruthy();
     expect(within(inspector).getByText("剧情电影")).toBeTruthy();
     expect(within(inspector).getByText("缓慢渐强")).toBeTruthy();
+    expect(within(inspector).getByText(/分析摘要：这是一首以怀旧为主情绪/)).toBeTruthy();
+    expect(
+      within(inspector).getByText("引子阶段，从 0:00 至 0:20。能量 3 分，紧张度 2 分。")
+    ).toBeTruthy();
   });
 
   it("does not keep polling when every analysis job has reached a terminal state", async () => {

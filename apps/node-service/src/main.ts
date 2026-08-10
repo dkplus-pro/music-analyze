@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
-import { dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import { appSettings, createDatabase } from "@analyze-music/database";
 
@@ -56,7 +57,7 @@ const app = await buildApp({
       : undefined,
   feishuSyncService,
   processAnalysisImmediately: false,
-  storageRoot: process.env["MUSIC_STORAGE_PATH"] ?? "data/music"
+  storageRoot: process.env["MUSIC_STORAGE_PATH"] ?? join(tmpdir(), "analyze-music-work")
 });
 
 const close = async () => {

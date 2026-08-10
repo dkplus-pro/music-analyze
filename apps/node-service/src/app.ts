@@ -1,5 +1,5 @@
-import { createReadStream, createWriteStream } from "node:fs";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -20,7 +20,7 @@ import Fastify from "fastify";
 
 import { createAnalysisQueue } from "./services/analysis-queue.js";
 import type { MusicAnalyzer } from "./services/analysis-service.js";
-import { createImportService } from "./services/import-service.js";
+import { createImportService, type ImportResult } from "./services/import-service.js";
 import {
   createImportSessionService,
   type ImportManifestFile
@@ -28,7 +28,6 @@ import {
 import type { DeterministicAnalyzer } from "./services/deterministic-analyzer.js";
 import type { FeishuLibraryProvisioner } from "./services/feishu-exporter.js";
 import { createFeishuSyncService, type FeishuExportTrack } from "./services/feishu-sync-service.js";
-import { createWaveformService } from "./services/waveform-service.js";
 
 interface BuildAppOptions {
   analyzer?: MusicAnalyzer;
@@ -39,7 +38,6 @@ interface BuildAppOptions {
   feishuSyncService?: ReturnType<typeof createFeishuSyncService>;
   processAnalysisImmediately?: boolean;
   storageRoot: string;
-  waveformService?: ReturnType<typeof createWaveformService>;
 }
 
 export async function buildApp({
@@ -50,17 +48,11 @@ export async function buildApp({
   feishuLibraryProvisioner,
   feishuSyncService,
   processAnalysisImmediately = false,
-  storageRoot,
-  waveformService: optionsWaveformService
+  storageRoot
 }: BuildAppOptions) {
   const app = Fastify({ logger: false });
   await app.register(multipart, { limits: { files: 1, fileSize: 500 * 1024 * 1024 } });
   const importer = createImportService({ database, storageRoot });
-  const importSessions = createImportSessionService({
-    database,
-    importFile: importer.importFile
-  });
-  const waveformService = optionsWaveformService ?? createWaveformService();
   let activeFeishuSyncService = feishuSyncService;
   const analysisQueue = analyzer
     ? createAnalysisQueue({ analyzer, database, featureAnalyzer })
@@ -77,6 +69,25 @@ export async function buildApp({
       queuePolling = false;
     }
   };
+  const scheduleImportedTrack = async (result: ImportResult) => {
+    if (result.kind !== "IMPORTED") return result;
+    if (!analysisQueue) {
+      const track = await findTrack(database, result.trackId);
+      if (track) await rm(track.managedPath, { force: true });
+      return result;
+    }
+    await analysisQueue.enqueue(result.trackId);
+    if (processAnalysisImmediately) {
+      await processQueuedJobs();
+    } else {
+      void processQueuedJobs();
+    }
+    return result;
+  };
+  const importSessions = createImportSessionService({
+    database,
+    importFile: async (input) => scheduleImportedTrack(await importer.importFile(input))
+  });
   const analysisPoller =
     analysisQueue && !processAnalysisImmediately
       ? setInterval(() => void processQueuedJobs(), analysisPollIntervalMs)
@@ -181,7 +192,9 @@ export async function buildApp({
         if (upload.file.truncated) {
           return reply.code(413).send({ error: "Audio file exceeds the 500 MiB upload limit" });
         }
-        const result = await importer.importFile({ originalFilename, sourcePath: temporaryFile });
+        const result = await scheduleImportedTrack(
+          await importer.importFile({ originalFilename, sourcePath: temporaryFile })
+        );
         return reply.code(result.kind === "IMPORTED" ? 201 : 200).send(result);
       } finally {
         await rm(temporaryRoot, { force: true, recursive: true });
@@ -193,7 +206,7 @@ export async function buildApp({
       return reply.code(400).send({ error: "Invalid import request", issues: parsed.error.issues });
     }
 
-    const result = await importer.importFile(parsed.data);
+    const result = await scheduleImportedTrack(await importer.importFile(parsed.data));
     return reply.code(result.kind === "IMPORTED" ? 201 : 200).send(result);
   });
 
@@ -391,7 +404,8 @@ export async function buildApp({
       return reply.code(503).send({ error: "Music analysis is not configured" });
     }
     const trackId = (request.params as { id: string }).id;
-    if (!(await findTrack(database, trackId))) {
+    const track = await findTrack(database, trackId);
+    if (!track) {
       return reply.code(404).send({ error: "Music track not found" });
     }
     const latestJob = await findLatestAnalysisJob(database, trackId);
@@ -400,6 +414,11 @@ export async function buildApp({
     }
     if (latestJob && isActiveAnalysisStatus(latestJob.status)) {
       return reply.code(409).send({ error: "Music analysis is already in progress" });
+    }
+    if (!(await isSourceAvailable(track.managedPath))) {
+      return reply
+        .code(409)
+        .send({ error: "Music source has been released; re-import it to analyze" });
     }
     const job = await analysisQueue.enqueue(trackId);
     const outcome = processAnalysisImmediately ? await analysisQueue.processNext() : job;
@@ -428,10 +447,17 @@ export async function buildApp({
       database,
       tracks.map((track) => track.id)
     );
-    const tracksToAnalyze = tracks.filter((track) => {
+    const tracksToAnalyze = [] as typeof tracks;
+    for (const track of tracks) {
       const latestJob = latestJobs.get(track.id);
-      return latestJob?.status !== "COMPLETED" && !isActiveAnalysisStatus(latestJob?.status);
-    });
+      if (
+        latestJob?.status !== "COMPLETED" &&
+        !isActiveAnalysisStatus(latestJob?.status) &&
+        (await isSourceAvailable(track.managedPath))
+      ) {
+        tracksToAnalyze.push(track);
+      }
+    }
     const jobs = await Promise.all(tracksToAnalyze.map((track) => analysisQueue.enqueue(track.id)));
     if (processAnalysisImmediately) {
       for (let processed = 0; processed < jobs.length; processed += 1) {
@@ -468,29 +494,7 @@ export async function buildApp({
     if (!track) {
       return reply.code(404).send({ error: "Music track not found" });
     }
-
-    const file = await stat(track.managedPath);
-    const range = parseRange(request.headers.range, file.size);
-    if (range === "invalid") {
-      return reply.code(416).header("content-range", `bytes */${file.size}`).send();
-    }
-
-    if (!range) {
-      return reply
-        .code(200)
-        .header("accept-ranges", "bytes")
-        .header("content-length", file.size)
-        .type(contentType(track.format))
-        .send(createReadStream(track.managedPath));
-    }
-
-    return reply
-      .code(206)
-      .header("accept-ranges", "bytes")
-      .header("content-length", range.end - range.start + 1)
-      .header("content-range", `bytes ${range.start}-${range.end}/${file.size}`)
-      .type(contentType(track.format))
-      .send(createReadStream(track.managedPath, range));
+    return reply.code(410).send({ error: "Audio files are not retained after analysis" });
   });
 
   app.get("/api/music/:id/waveform", async (request, reply) => {
@@ -498,16 +502,7 @@ export async function buildApp({
     if (!track) {
       return reply.code(404).send({ error: "Music track not found" });
     }
-    try {
-      return {
-        durationMs: track.durationMs,
-        ...(await waveformService.waveform(track.managedPath))
-      };
-    } catch (error) {
-      return reply
-        .code(422)
-        .send({ error: error instanceof Error ? error.message : String(error) });
-    }
+    return reply.code(410).send({ error: "Audio files are not retained after analysis" });
   });
 
   return app;
@@ -520,6 +515,15 @@ async function findTrack(database: Database, id: string) {
     .where(eq(musicTracks.id, id))
     .limit(1);
   return tracks[0];
+}
+
+async function isSourceAvailable(managedPath: string) {
+  try {
+    await access(managedPath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function enrichTracks(
@@ -658,32 +662,6 @@ function minimumNumber(value: string | undefined) {
   if (value === undefined || value === "") return undefined;
   const number = Number(value);
   return Number.isFinite(number) ? number : undefined;
-}
-
-function parseRange(header: string | undefined, size: number) {
-  if (!header) {
-    return null;
-  }
-  const matched = /^bytes=(\d*)-(\d*)$/.exec(header);
-  if (!matched) {
-    return "invalid" as const;
-  }
-  const start = matched[1] === "" ? 0 : Number(matched[1]);
-  const end = matched[2] === "" ? size - 1 : Math.min(Number(matched[2]), size - 1);
-  if (
-    !Number.isInteger(start) ||
-    !Number.isInteger(end) ||
-    start < 0 ||
-    end < start ||
-    start >= size
-  ) {
-    return "invalid" as const;
-  }
-  return { end, start };
-}
-
-function contentType(format: string) {
-  return format === "mp3" ? "audio/mpeg" : "application/octet-stream";
 }
 
 function isManifestFile(value: unknown): value is ImportManifestFile {

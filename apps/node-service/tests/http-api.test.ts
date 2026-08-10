@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createDatabase } from "@analyze-music/database";
+import { createDatabase, musicTracks } from "@analyze-music/database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app.js";
@@ -16,16 +16,17 @@ describe("music HTTP API", () => {
   let temporaryRoot: string;
   let database: Awaited<ReturnType<typeof createDatabase>>;
   let app: Awaited<ReturnType<typeof buildApp>>;
+  let remainingAnalysisFailures: number;
 
   beforeEach(async () => {
     temporaryRoot = await mkdtemp(join(tmpdir(), "analyze-music-api-"));
     database = await createDatabase({ url: `file:${join(temporaryRoot, "music.db")}` });
-    let analysisAttempts = 0;
+    remainingAnalysisFailures = 0;
     app = await buildApp({
       analyzer: {
         analyze: async () => {
-          analysisAttempts += 1;
-          if (analysisAttempts === 1) {
+          if (remainingAnalysisFailures > 0) {
+            remainingAnalysisFailures -= 1;
             throw new Error("temporary analyzer failure");
           }
           return {
@@ -66,7 +67,7 @@ describe("music HTTP API", () => {
     await rm(temporaryRoot, { force: true, recursive: true });
   });
 
-  it("imports, filters, and serves a requested audio byte range", async () => {
+  it("automatically analyzes an import and releases its temporary audio file", async () => {
     expect((await app.inject({ method: "GET", url: "/api/health" })).json()).toEqual({
       status: "ok"
     });
@@ -82,9 +83,14 @@ describe("music HTTP API", () => {
     const music = await app.inject({ method: "GET", url: "/api/music?search=10" });
     expect(music.statusCode).toBe(200);
     expect(music.json()).toMatchObject({
-      items: [{ id: importResult.trackId, title: "10 希望" }],
+      items: [{ analysisStatus: "COMPLETED", id: importResult.trackId, title: "10 希望" }],
       total: 1
     });
+
+    const [storedTrack] = await database.db.select().from(musicTracks);
+    expect(storedTrack?.managedPath).toEqual(expect.any(String));
+    await expect(access(storedTrack!.managedPath)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(samplePath)).resolves.toBeUndefined();
 
     const updated = await app.inject({
       method: "PATCH",
@@ -99,20 +105,9 @@ describe("music HTTP API", () => {
 
     const audio = await app.inject({
       method: "GET",
-      url: `/api/music/${importResult.trackId}/audio`,
-      headers: { range: "bytes=0-31" }
+      url: `/api/music/${importResult.trackId}/audio`
     });
-    expect(audio.statusCode).toBe(206);
-    expect(audio.headers["content-range"]).toMatch(/^bytes 0-31\/\d+$/);
-    expect(audio.rawPayload).toHaveLength(32);
-
-    const waveform = await app.inject({
-      method: "GET",
-      url: `/api/music/${importResult.trackId}/waveform`
-    });
-    expect(waveform.statusCode).toBe(200);
-    expect(waveform.json()).toMatchObject({ durationMs: expect.any(Number), sampleRate: 8_000 });
-    expect((waveform.json() as { peaks: number[] }).peaks.length).toBeGreaterThan(100);
+    expect(audio.statusCode).toBe(410);
 
     expect(
       (await app.inject({ method: "DELETE", url: `/api/music/${importResult.trackId}` })).statusCode
@@ -198,77 +193,28 @@ describe("music HTTP API", () => {
     expect(new TextDecoder().decode(event?.value)).toContain(`"id":"${sessionId}"`);
   });
 
-  it("retries a failed analysis job through the API", async () => {
-    const imported = await app.inject({
+  it("does not retain failed audio for later retries", async () => {
+    remainingAnalysisFailures = 1;
+    await app.inject({
       method: "POST",
       url: "/api/import",
       payload: { originalFilename: "10 希望.mp3", sourcePath: samplePath }
     });
-    const { trackId } = imported.json() as { trackId: string };
-
-    const queued = await app.inject({ method: "POST", url: `/api/music/${trackId}/analyze` });
-    expect(queued.statusCode).toBe(202);
-    const { id: jobId } = queued.json() as { id: string };
+    const jobs = (await app.inject({ method: "GET", url: "/api/analysis-jobs" })).json() as Array<{
+      id: string;
+      status: string;
+    }>;
+    expect(jobs).toHaveLength(1);
+    const jobId = jobs[0]!.id;
     expect((await app.inject({ method: "GET", url: "/api/analysis-jobs" })).json()).toMatchObject([
       { id: jobId, status: "FAILED" }
     ]);
 
-    expect(
-      (await app.inject({ method: "POST", url: `/api/analysis-jobs/${jobId}/retry` })).json()
-    ).toMatchObject({
-      id: jobId,
-      status: "COMPLETED"
+    const retry = await app.inject({ method: "POST", url: `/api/analysis-jobs/${jobId}/retry` });
+    expect(retry.statusCode).toBe(409);
+    expect(retry.json()).toMatchObject({
+      error: "Music source has been released; re-import it to retry analysis"
     });
-    expect((await app.inject({ method: "GET", url: "/api/analysis-jobs" })).json()).toMatchObject([
-      { id: jobId, status: "COMPLETED" }
-    ]);
-
-    const resolvedTrack = (
-      await app.inject({ method: "GET", url: `/api/music/${trackId}` })
-    ).json();
-    expect(resolvedTrack).toMatchObject({
-      analysisStatus: "COMPLETED",
-      cinematicScore: 8,
-      cinematicStyles: ["Drama"],
-      bpm: 76.4,
-      dialogueFriendly: 9,
-      instrumentation: ["Piano"],
-      musicalKey: "D",
-      narrativeFunctions: ["Memory"],
-      primaryEmotion: "Nostalgic",
-      recommendedScenes: ["人物回忆"],
-      segments: [{ type: "Intro" }],
-      summary: "Warm piano"
-    });
-
-    const filtered = await app.inject({
-      method: "GET",
-      url: "/api/music?primaryEmotion=Nostalgic&cinematicStyle=Drama&narrative=Memory&status=COMPLETED"
-    });
-    expect(filtered.json()).toMatchObject({ items: [{ id: trackId }], total: 1 });
-
-    await app.inject({
-      method: "PATCH",
-      url: `/api/music/${trackId}`,
-      payload: { manualPrimaryEmotion: "Warm" }
-    });
-    expect(
-      (await app.inject({ method: "GET", url: "/api/music?primaryEmotion=Warm" })).json()
-    ).toMatchObject({ items: [{ id: trackId }], total: 1 });
-
-    const repeated = await app.inject({ method: "POST", url: `/api/music/${trackId}/analyze` });
-    expect(repeated.statusCode).toBe(409);
-    expect(repeated.json()).toMatchObject({
-      error: "Music has already been analyzed successfully"
-    });
-
-    const repeatedBatch = await app.inject({
-      method: "POST",
-      payload: { trackIds: [trackId] },
-      url: "/api/music/batch-analyze"
-    });
-    expect(repeatedBatch.statusCode).toBe(202);
-    expect(repeatedBatch.json()).toMatchObject({ jobs: [], queued: 0, skipped: 1 });
   });
 
   it("queues a selected batch of tracks through one endpoint", async () => {
@@ -286,7 +232,7 @@ describe("music HTTP API", () => {
     });
 
     expect(batch.statusCode).toBe(202);
-    expect(batch.json()).toMatchObject({ jobs: [{ trackId: firstTrack }], queued: 1 });
+    expect(batch.json()).toMatchObject({ jobs: [], queued: 0, skipped: 1 });
   });
 
   it("reports when Feishu synchronization has not been configured", async () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { access, rm } from "node:fs/promises";
 
 import { analysisResultSchema } from "@analyze-music/music-domain";
 import {
@@ -48,6 +49,7 @@ export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: Ana
         })
         .where(eq(analysisJobs.id, job.id));
 
+      let managedPath: string | undefined;
       try {
         const tracks = await database.db
           .select()
@@ -58,6 +60,7 @@ export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: Ana
         if (!track) {
           throw new Error(`Music track ${job.trackId} does not exist`);
         }
+        managedPath = track.managedPath;
 
         const features = await extractFeatures(featureAnalyzer, track.managedPath);
         if (features) {
@@ -141,6 +144,10 @@ export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: Ana
           })
           .where(eq(analysisJobs.id, job.id));
         return { id: job.id, status: "FAILED" as const };
+      } finally {
+        if (managedPath) {
+          await rm(managedPath, { force: true }).catch(() => undefined);
+        }
       }
     },
 
@@ -156,6 +163,20 @@ export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: Ana
       }
       if (job.status !== "FAILED") {
         throw new Error(`Analysis job ${jobId} cannot be retried from ${job.status}`);
+      }
+      const tracks = await database.db
+        .select({ managedPath: musicTracks.managedPath })
+        .from(musicTracks)
+        .where(eq(musicTracks.id, job.trackId))
+        .limit(1);
+      const track = tracks[0];
+      if (!track) {
+        throw new Error(`Music track ${job.trackId} does not exist`);
+      }
+      try {
+        await access(track.managedPath);
+      } catch {
+        throw new Error("Music source has been released; re-import it to retry analysis");
       }
       await database.db
         .update(analysisJobs)
