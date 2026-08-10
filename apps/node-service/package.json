@@ -1,0 +1,22 @@
+{
+  "name": "@analyze-music/node-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint src tests --max-warnings=0",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@analyze-music/contracts": "workspace:*",
+    "@analyze-music/database": "workspace:*",
+    "@analyze-music/music-domain": "workspace:*",
+    "drizzle-orm": "^0.45.2",
+    "fastify": "^5.11.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.2"
+  }
+}

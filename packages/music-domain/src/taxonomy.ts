@@ -1,0 +1,60 @@
+export const primaryEmotionValues = [
+  "Calm",
+  "Warm",
+  "Hopeful",
+  "Joyful",
+  "Romantic",
+  "Nostalgic",
+  "Melancholic",
+  "Sad",
+  "Lonely",
+  "Mysterious",
+  "Suspenseful",
+  "Tense",
+  "Dark",
+  "Oppressive",
+  "Powerful",
+  "Inspiring",
+  "Triumphant",
+  "Epic",
+  "Dreamy",
+  "Ethereal",
+  "Reflective"
+] as const;
+
+export const narrativeFunctionValues = [
+  "Opening",
+  "Atmosphere",
+  "Discovery",
+  "Wonder",
+  "Reflection",
+  "Memory",
+  "Connection",
+  "Romance",
+  "Build",
+  "Suspense",
+  "Tension",
+  "Conflict",
+  "Reveal",
+  "Loss",
+  "Climax",
+  "Triumph",
+  "Resolution",
+  "Ending"
+] as const;
+
+export const cinematicStyleValues = [
+  "Minimal Cinematic",
+  "Emotional Cinematic",
+  "Ambient Cinematic",
+  "Orchestral Cinematic",
+  "Hybrid Cinematic",
+  "Epic Cinematic",
+  "Dark Cinematic",
+  "Suspense Cinematic",
+  "Documentary",
+  "Drama",
+  "Neo-Classical",
+  "Trailer",
+  "Soundscape"
+] as const;
