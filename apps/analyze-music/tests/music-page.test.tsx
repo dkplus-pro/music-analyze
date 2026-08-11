@@ -79,11 +79,26 @@ beforeAll(async () => {
     if (request.method === "GET" && url.pathname === "/api/feishu/status") {
       response.end(
         JSON.stringify({
-          canCreate: false,
+          canCreate: true,
           configured: false,
           failed: 0,
           lastSyncedAt: null,
           synced: 0
+        })
+      );
+      return;
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/feishu/export") {
+      response.statusCode = 201;
+      response.end(
+        JSON.stringify({
+          appToken: "app_music",
+          created: 1,
+          failed: 0,
+          skipped: 0,
+          tableId: "tbl_music",
+          updated: 0
         })
       );
       return;
@@ -257,6 +272,25 @@ describe("music management page", () => {
     expect(requestCount("/api/analysis-jobs")).toBe(1);
     expect(requestCount("/api/feishu/status")).toBe(1);
   }, 12_000);
+
+  it("exports the library with a single Feishu action", async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    const exportButton = (await screen.findByRole("button", {
+      name: "导出飞书"
+    })) as HTMLButtonElement;
+    expect(screen.queryByRole("button", { name: "创建飞书库" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "同步飞书" })).toBeNull();
+    await waitFor(() => expect(exportButton.disabled).toBe(false));
+
+    await user.click(exportButton);
+
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "飞书导出完成：新增 1，更新 0，跳过 0，失败 0。"
+    );
+    expect(requestCount("/api/feishu/export")).toBe(1);
+  });
 });
 
 async function renderApp() {

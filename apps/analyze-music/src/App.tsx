@@ -123,21 +123,13 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
       await refresh();
     }
   });
-  const feishuMutation = useMutation({
-    mutationFn: () => api.syncFeishu(),
-    onError: (error) => setNotice(error instanceof Error ? error.message : "飞书同步失败"),
+  const feishuExportMutation = useMutation({
+    mutationFn: () => api.exportFeishu(),
+    onError: (error) => setNotice(error instanceof Error ? error.message : "飞书导出失败"),
     onSuccess: async (result) => {
       setNotice(
-        `飞书同步完成：新增 ${result.created}，更新 ${result.updated}，跳过 ${result.skipped}，失败 ${result.failed}。`
+        `飞书导出完成：新增 ${result.created}，更新 ${result.updated}，跳过 ${result.skipped}，失败 ${result.failed}。`
       );
-      await refresh();
-    }
-  });
-  const createFeishuLibraryMutation = useMutation({
-    mutationFn: () => api.createFeishuLibrary(),
-    onError: (error) => setNotice(error instanceof Error ? error.message : "飞书音乐库创建失败"),
-    onSuccess: async () => {
-      setNotice("飞书音乐库已创建，可以开始同步。");
       await refresh();
     }
   });
@@ -275,28 +267,23 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
             >
               批量分析
             </button>
-            {feishuQuery.data?.canCreate ? (
-              <button
-                className="outline-button"
-                disabled={createFeishuLibraryMutation.isPending}
-                type="button"
-                onClick={() => createFeishuLibraryMutation.mutate()}
-              >
-                创建飞书库
-              </button>
-            ) : null}
             <button
               className="outline-button"
-              disabled={!feishuQuery.data?.configured || feishuMutation.isPending}
+              disabled={
+                feishuExportMutation.isPending ||
+                (!feishuQuery.data?.configured && !feishuQuery.data?.canCreate)
+              }
               title={
                 feishuQuery.data?.configured
-                  ? "同步当前资料库"
-                  : "请先配置 FEISHU_APP_ID、FEISHU_APP_SECRET、FEISHU_APP_TOKEN、FEISHU_TABLE_ID"
+                  ? "将变更的音乐增量导出到飞书"
+                  : feishuQuery.data?.canCreate
+                    ? "首次导出会创建飞书多维表格"
+                    : "请先在本地 .env 配置 FEISHU_APP_ID 和 FEISHU_APP_SECRET"
               }
               type="button"
-              onClick={() => feishuMutation.mutate()}
+              onClick={() => feishuExportMutation.mutate()}
             >
-              同步飞书
+              导出飞书
             </button>
             <button
               className="solid-button"
@@ -312,7 +299,9 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
           飞书：
           {feishuQuery.data?.configured
             ? `已连接 · 已同步 ${feishuQuery.data.synced} 首${feishuQuery.data.lastSyncedAt ? ` · 最近 ${formatDate(feishuQuery.data.lastSyncedAt)}` : ""}`
-            : "未配置（本地资料库仍可正常使用）"}
+            : feishuQuery.data?.canCreate
+              ? "已配置凭证，首次导出将创建多维表格"
+              : "未配置（本地资料库仍可正常使用）"}
         </p>
 
         <section className="advanced-filters" aria-label="剪辑筛选">

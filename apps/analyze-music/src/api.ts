@@ -78,6 +78,15 @@ export interface FeishuStatus {
   synced: number;
 }
 
+export interface FeishuExportResult {
+  appToken: string;
+  created: number;
+  failed: number;
+  skipped: number;
+  tableId: string;
+  updated: number;
+}
+
 export interface MusicListResponse {
   items: MusicTrack[];
   total: number;
@@ -201,6 +210,10 @@ export class MusicApi {
 
   async feishuStatus() {
     return this.request<FeishuStatus>("/feishu/status");
+  }
+
+  async exportFeishu() {
+    return this.request<FeishuExportResult>("/feishu/export", { method: "POST" });
   }
 
   async createFeishuLibrary(name?: string) {

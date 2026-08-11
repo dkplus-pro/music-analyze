@@ -21,6 +21,8 @@ pnpm run dev:music
 
 后台通过 Vite 代理访问 API；不需要配置浏览器跨域。优先使用 `.env` 的 `BAILIAN_API_KEY`；若该变量未设置但本机 `bl auth status` 已登录，服务会改用 `bl omni` 上传临时音频并完成分析。两者都不可用时，分析任务会明确显示失败；配置完成后请重新导入该音乐。
 
+要导出飞书多维表格，在本地 `.env` 设置 `FEISHU_APP_ID` 和 `FEISHU_APP_SECRET`。点击管理后台的“导出飞书”会创建音乐分析库并导出所有音乐业务字段；之后点击会增量同步。凭证不可提交到 Git，音频文件和临时本机路径不会导出。
+
 支持的导入格式：MP3、WAV、FLAC、M4A、AAC、OGG。结构化运行数据会写入 `apps/node-service/data/`（或 `.env` 指定的位置）并已被 Git 忽略；音频工作文件默认位于系统临时目录，任务结束即删除。
 
 ## 接口概览
@@ -30,7 +32,7 @@ pnpm run dev:music
 - `GET /api/music`：返回音轨、最新分析、有效主情绪和分析状态；支持 `search`、`primaryEmotion`、`status`、`narrative`、`cinematicStyle`、`minCinematicScore`、`minDialogueFriendly` 与 `trajectory`。
 - `POST /api/music/:id/analyze`、`POST /api/music/batch-analyze` 与 `POST /api/analysis-jobs/:id/retry`：提交单首、批量或重试分析。上传会自动提交分析；由于源音频会在任务结束后删除，失败任务需重新导入后再分析。
 - `GET /api/music/:id/audio` 与 `GET /api/music/:id/waveform` 在音频清理后返回 `410 Gone`；音乐详情保留结构化分析结果，不提供服务端试听。
-- `GET /api/feishu/status`、`POST /api/feishu/library` 和 `POST /api/feishu/sync`：连接、创建或同步飞书多维表格。仅填写 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 时，后台可创建一个包含音乐字段的新库并保存非敏感的库/表 ID；同时填写 `FEISHU_APP_TOKEN`、`FEISHU_TABLE_ID` 可连接既有库。未配置时后台会清楚显示为未连接且不会发起外部请求。
+- `GET /api/feishu/status` 和 `POST /api/feishu/export`：查看飞书连接状态并一键导出。仅填写 `FEISHU_APP_ID`、`FEISHU_APP_SECRET` 时，首次导出会创建包含完整音乐字段的新库并保存非敏感的库/表 ID；同时填写 `FEISHU_APP_TOKEN`、`FEISHU_TABLE_ID` 可连接既有库。未配置时后台会清楚显示为未连接且不会发起外部请求。
 
 ## GitHub Pages
 
