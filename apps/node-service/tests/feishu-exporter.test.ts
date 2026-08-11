@@ -4,6 +4,7 @@ import {
   createFeishuLibraryProvisioner,
   createFeishuOpenApiExporter
 } from "../src/services/feishu-exporter.js";
+import { feishuLibraryFields } from "../src/services/feishu-library-schema.js";
 
 describe("Feishu OpenAPI exporter", () => {
   it("exchanges an app credential then creates and updates Bitable records", async () => {
@@ -57,13 +58,17 @@ describe("Feishu OpenAPI exporter", () => {
   });
 
   it("creates a Bitable and its music-library fields", async () => {
-    const calls: Array<{ method: string; url: string }> = [];
+    const calls: Array<{ body: string; method: string; url: string }> = [];
     const provisioner = createFeishuLibraryProvisioner({
       appId: "cli_test",
       appSecret: "secret",
       baseUrl: "https://feishu.test/open-apis",
       fetchImplementation: async (url, init) => {
-        const request = { method: init?.method ?? "GET", url: String(url) };
+        const request = {
+          body: String(init?.body),
+          method: init?.method ?? "GET",
+          url: String(url)
+        };
         calls.push(request);
         if (request.url.endsWith("/tenant_access_token/internal")) {
           return new Response(JSON.stringify({ code: 0, tenant_access_token: "tenant-token" }));
@@ -84,6 +89,14 @@ describe("Feishu OpenAPI exporter", () => {
       appToken: "app_new",
       tableId: "tbl_new"
     });
-    expect(calls.filter((call) => call.url.endsWith("/fields"))).toHaveLength(20);
+    const fieldRequests = calls.filter((call) => call.url.endsWith("/fields"));
+    expect(fieldRequests).toHaveLength(feishuLibraryFields.length);
+    expect(fieldRequests.map((request) => JSON.parse(request.body))).toContainEqual(
+      expect.objectContaining({
+        field_name: "主情绪",
+        property: { options: expect.arrayContaining([{ name: "温暖" }]) },
+        type: 3
+      })
+    );
   });
 });

@@ -172,9 +172,7 @@ export async function buildApp({
     if (requestedIds && tracks.length !== new Set(requestedIds).size) {
       return reply.code(404).send({ error: "One or more music tracks were not found" });
     }
-    return activeFeishuSyncService.sync(
-      (await enrichTracks(database, tracks, true)) as FeishuExportTrack[]
-    );
+    return activeFeishuSyncService.sync(await enrichFeishuTracks(database, tracks));
   });
 
   app.post("/api/import", async (request, reply) => {
@@ -572,6 +570,9 @@ async function enrichTracks(
     return {
       ...track,
       analysisStatus: job?.status ?? "NONE",
+      analysisCreatedAt: includeDetails ? (analysis?.createdAt ?? null) : undefined,
+      analysisUpdatedAt: includeDetails ? (analysis?.updatedAt ?? null) : undefined,
+      analysisVersion: includeDetails ? (analysis?.analysisVersion ?? null) : undefined,
       arousal: includeDetails ? (analysis?.arousal ?? null) : undefined,
       beatEditability: includeDetails ? (analysis?.beatEditability ?? null) : undefined,
       cinematicScore: analysis?.cinematicScore ?? null,
@@ -587,11 +588,14 @@ async function enrichTracks(
       intimacy: includeDetails ? (analysis?.intimacy ?? null) : undefined,
       loopability: includeDetails ? (analysis?.loopability ?? null) : undefined,
       montageFriendly: analysis?.montageFriendly ?? null,
+      model: includeDetails ? (analysis?.model ?? null) : undefined,
       narrativeFunctions: analysis?.narrativeFunctions ?? [],
       musicalKey: track.musicalKey ?? latestFeaturesByTrack.get(track.id)?.musicalKey ?? null,
       musicalMode: track.musicalMode ?? latestFeaturesByTrack.get(track.id)?.musicalMode ?? null,
       notRecommendedScenes: includeDetails ? (analysis?.notRecommendedScenes ?? []) : undefined,
       primaryEmotion: track.manualPrimaryEmotion ?? analysis?.primaryEmotion ?? null,
+      promptVersion: includeDetails ? (analysis?.promptVersion ?? null) : undefined,
+      rawAiResult: includeDetails ? (analysis?.rawAiResult ?? null) : undefined,
       recommendedScenes: analysis?.recommendedScenes ?? [],
       scale: includeDetails ? (analysis?.scale ?? null) : undefined,
       secondaryEmotions: analysis?.secondaryEmotions ?? [],
@@ -603,6 +607,68 @@ async function enrichTracks(
       valence: includeDetails ? (analysis?.valence ?? null) : undefined
     };
   });
+}
+
+async function enrichFeishuTracks(
+  database: Database,
+  tracks: Array<typeof musicTracks.$inferSelect>
+): Promise<FeishuExportTrack[]> {
+  const enriched = await enrichTracks(database, tracks, true);
+  return enriched.map((track) => ({
+    analysisCreatedAt: track.analysisCreatedAt ?? null,
+    analysisStatus: track.analysisStatus,
+    analysisUpdatedAt: track.analysisUpdatedAt ?? null,
+    analysisVersion: track.analysisVersion ?? null,
+    arousal: track.arousal ?? null,
+    beatEditability: track.beatEditability ?? null,
+    beatPositions: track.features?.beatPositions ?? null,
+    bitRate: track.bitRate,
+    bpm: track.bpm,
+    channels: track.channels,
+    cinematicScore: track.cinematicScore,
+    cinematicStyles: track.cinematicStyles,
+    confidence: track.confidence ?? null,
+    createdAt: track.createdAt,
+    cuePoints: track.cuePoints ?? null,
+    dialogueFriendly: track.dialogueFriendly,
+    durationMs: track.durationMs,
+    dynamicRange: track.features?.dynamicRange ?? null,
+    endingQuality: track.endingQuality ?? null,
+    energyCurve: track.features?.energyCurve ?? null,
+    epicness: track.epicness ?? null,
+    featureExtractor: track.features?.extractor ?? null,
+    fileHash: track.fileHash,
+    fileSize: track.fileSize,
+    format: track.format,
+    id: track.id,
+    instrumentation: track.instrumentation,
+    intimacy: track.intimacy ?? null,
+    loopability: track.loopability ?? null,
+    loudness: track.features?.loudness ?? null,
+    manualPrimaryEmotion: track.manualPrimaryEmotion,
+    model: track.model ?? null,
+    montageFriendly: track.montageFriendly,
+    musicalKey: track.musicalKey,
+    musicalMode: track.musicalMode,
+    narrativeFunctions: track.narrativeFunctions,
+    notRecommendedScenes: track.notRecommendedScenes ?? [],
+    originalFilename: track.originalFilename,
+    primaryEmotion: track.primaryEmotion,
+    promptVersion: track.promptVersion ?? null,
+    rawAiResult: track.rawAiResult ?? null,
+    recommendedScenes: track.recommendedScenes,
+    sampleRate: track.sampleRate,
+    scale: track.scale ?? null,
+    secondaryEmotions: track.secondaryEmotions,
+    segments: track.segments ?? [],
+    summary: track.summary ?? null,
+    tension: track.tension ?? null,
+    textures: track.textures,
+    title: track.title,
+    trajectory: track.trajectory,
+    updatedAt: track.updatedAt,
+    valence: track.valence ?? null
+  }));
 }
 
 function latestBy<T extends { createdAt: Date }>(items: T[], key: (item: T) => string) {

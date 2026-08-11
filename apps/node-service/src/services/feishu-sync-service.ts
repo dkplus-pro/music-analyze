@@ -3,28 +3,70 @@ import { randomUUID } from "node:crypto";
 import { feishuSyncRecords, type Database } from "@analyze-music/database";
 import { and, eq, inArray } from "drizzle-orm";
 
-import type { FeishuMusicRecord, MusicExporter } from "./feishu-exporter.js";
+import type { MusicExporter } from "./feishu-exporter.js";
+import { toFeishuRecord } from "./feishu-library-schema.js";
 
 export interface FeishuExportTrack {
+  analysisCreatedAt: Date | null;
+  analysisStatus: string;
+  analysisUpdatedAt: Date | null;
+  analysisVersion: string | null;
+  arousal: number | null;
   bpm: number | null;
+  beatEditability: number | null;
+  beatPositions: number[] | null;
+  bitRate: number | null;
+  channels: number | null;
   cinematicScore: number | null;
   cinematicStyles: string[];
+  confidence: number | null;
+  createdAt: Date;
+  cuePoints: Record<string, number> | null;
   dialogueFriendly: number | null;
   durationMs: number | null;
+  dynamicRange: number | null;
+  endingQuality: number | null;
   id: string;
+  energyCurve: number[] | null;
+  epicness: number | null;
+  featureExtractor: string | null;
+  fileHash: string;
+  fileSize: number;
+  format: string;
   instrumentation: string[];
+  intimacy: number | null;
+  loopability: number | null;
+  loudness: number | null;
+  manualPrimaryEmotion: string | null;
+  model: string | null;
   montageFriendly: number | null;
   musicalKey: string | null;
   musicalMode: string | null;
   narrativeFunctions: string[];
   primaryEmotion: string | null;
+  promptVersion: string | null;
+  rawAiResult: string | null;
   recommendedScenes: string[];
-  segments: Array<{ startMs: number; type: string }>;
+  notRecommendedScenes: string[];
+  originalFilename: string;
+  sampleRate: number | null;
+  scale: number | null;
+  secondaryEmotions: string[];
+  segments: Array<{
+    description: string;
+    endMs: number;
+    energy: number | null;
+    startMs: number;
+    tension: number | null;
+    type: string;
+  }>;
   summary: string | null;
+  tension: number | null;
   textures: string[];
   title: string;
   trajectory: string | null;
   updatedAt: Date;
+  valence: number | null;
 }
 
 interface FeishuSyncServiceOptions {
@@ -165,43 +207,4 @@ export function createFeishuSyncService({
       return { created, failed, skipped: tracks.length - pending.length, updated };
     }
   };
-}
-
-function toFeishuRecord(track: FeishuExportTrack, recordId?: string): FeishuMusicRecord {
-  const cue = (type: string) => {
-    const segment = track.segments.find((candidate) => candidate.type === type);
-    return segment ? formatDuration(segment.startMs) : "";
-  };
-  return {
-    fields: {
-      AI描述: track.summary ?? "",
-      BPM: track.bpm ?? 0,
-      Build: cue("Build"),
-      "Cinematic Score": track.cinematicScore ?? 0,
-      "Cinematic Style": track.cinematicStyles,
-      Climax: cue("Climax"),
-      "Dialogue Friendly": track.dialogueFriendly ?? 0,
-      Key: [track.musicalKey, track.musicalMode].filter(Boolean).join(" "),
-      "Montage Friendly": track.montageFriendly ?? 0,
-      Narrative: track.narrativeFunctions,
-      Outro: cue("Outro"),
-      "Track ID": track.id,
-      主情绪: track.primaryEmotion ?? "",
-      乐器: track.instrumentation,
-      名称: track.title,
-      推荐场景: track.recommendedScenes,
-      时长: formatDuration(track.durationMs),
-      更新时间: track.updatedAt.getTime(),
-      质感: track.textures,
-      轨迹: track.trajectory ?? ""
-    },
-    recordId,
-    trackId: track.id
-  };
-}
-
-function formatDuration(durationMs: number | null) {
-  if (!durationMs) return "";
-  const totalSeconds = Math.round(durationMs / 1_000);
-  return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
 }

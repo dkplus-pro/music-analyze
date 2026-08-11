@@ -1,5 +1,7 @@
+import { feishuLibraryFields } from "./feishu-library-schema.js";
+
 export interface FeishuMusicRecord {
-  fields: Record<string, boolean | number | string | string[]>;
+  fields: Record<string, null | number | string | string[]>;
   recordId?: string;
   trackId: string;
 }
@@ -141,7 +143,7 @@ export function createFeishuLibraryProvisioner({
       });
       const tableId = tables.items?.[0]?.table_id;
       if (!tableId) throw new Error("Feishu did not return the default Bitable table");
-      for (const field of libraryFields) {
+      for (const field of feishuLibraryFields) {
         await feishuRequest({
           body: field,
           fetchImplementation,
@@ -227,26 +229,3 @@ async function feishuRequest<T>({
   }
   return result.data;
 }
-
-const libraryFields = [
-  { field_name: "Track ID", type: 1 },
-  { field_name: "名称", type: 1 },
-  { field_name: "时长", type: 1 },
-  { field_name: "BPM", type: 2 },
-  { field_name: "Key", type: 1 },
-  { field_name: "主情绪", type: 1 },
-  { field_name: "Narrative", type: 4 },
-  { field_name: "Cinematic Style", type: 4 },
-  { field_name: "Cinematic Score", type: 2 },
-  { field_name: "乐器", type: 4 },
-  { field_name: "质感", type: 4 },
-  { field_name: "轨迹", type: 1 },
-  { field_name: "Build", type: 1 },
-  { field_name: "Climax", type: 1 },
-  { field_name: "Outro", type: 1 },
-  { field_name: "Dialogue Friendly", type: 2 },
-  { field_name: "Montage Friendly", type: 2 },
-  { field_name: "推荐场景", type: 4 },
-  { field_name: "AI描述", type: 1 },
-  { field_name: "更新时间", type: 5 }
-];
