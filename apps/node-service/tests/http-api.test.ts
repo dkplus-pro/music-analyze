@@ -218,6 +218,7 @@ describe("music HTTP API", () => {
       (await app.inject({ method: "GET", url: `/api/music/${trackId}` })).json()
     ).toMatchObject({
       analysisError: "temporary analyzer failure",
+      analysisJobId: jobId,
       analysisStatus: "FAILED"
     });
 

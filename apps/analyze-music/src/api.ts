@@ -7,6 +7,7 @@ export interface AnalysisJob {
 
 export interface MusicTrack {
   analysisError: string | null;
+  analysisJobId: string | null;
   analysisStatus: "NONE" | AnalysisJob["status"];
   arousal?: number | null;
   beatEditability?: number | null;
@@ -191,6 +192,10 @@ export class MusicApi {
     );
   }
 
+  async deleteMusic(trackId: string) {
+    return this.request<void>(`/music/${trackId}`, { method: "DELETE" });
+  }
+
   async analyze(trackId: string) {
     return this.request<{ id: string; status: AnalysisJob["status"] }>(
       `/music/${trackId}/analyze`,
@@ -279,6 +284,7 @@ export class MusicApi {
       const body = (await response.json().catch(() => ({}))) as { error?: string };
       throw new Error(body.error ?? `请求失败（${response.status}）`);
     }
+    if (response.status === 204) return undefined as T;
     return (await response.json()) as T;
   }
 }

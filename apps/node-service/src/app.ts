@@ -622,6 +622,7 @@ async function enrichTracks(
     return {
       ...track,
       analysisError: job?.status === "FAILED" ? job.errorMessage : null,
+      analysisJobId: job?.id ?? null,
       analysisStatus: job?.status ?? "NONE",
       analysisCreatedAt: includeDetails ? (analysis?.createdAt ?? null) : undefined,
       analysisUpdatedAt: includeDetails ? (analysis?.updatedAt ?? null) : undefined,

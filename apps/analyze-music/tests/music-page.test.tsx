@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { act } from "react";
 
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
@@ -12,6 +12,8 @@ let apiBaseUrl: string;
 const receivedRequests: Array<{ method?: string; pathname: string }> = [];
 const musicQueries: string[] = [];
 const track = {
+  analysisError: "临时分析服务不可用",
+  analysisJobId: "job-1",
   analysisStatus: "FAILED",
   cinematicScore: 8,
   cinematicStyles: ["Drama"],
@@ -79,10 +81,11 @@ beforeAll(async () => {
     if (request.method === "GET" && url.pathname === "/api/feishu/status") {
       response.end(
         JSON.stringify({
-          canCreate: true,
-          configured: false,
+          canCreate: false,
+          configured: true,
           failed: 0,
           lastSyncedAt: null,
+          libraryUrl: "https://feishu.cn/base/app_music?table=tbl_music",
           synced: 0
         })
       );
@@ -96,6 +99,7 @@ beforeAll(async () => {
           appToken: "app_music",
           created: 1,
           failed: 0,
+          libraryUrl: "https://feishu.cn/base/app_music?table=tbl_music",
           skipped: 0,
           tableId: "tbl_music",
           updated: 0
@@ -107,6 +111,12 @@ beforeAll(async () => {
     if (request.method === "POST" && url.pathname === "/api/analysis-jobs/job-1/retry") {
       response.statusCode = 202;
       response.end(JSON.stringify({ id: "job-1", status: "COMPLETED" }));
+      return;
+    }
+
+    if (request.method === "DELETE" && url.pathname === "/api/music/track-1") {
+      response.statusCode = 204;
+      response.end();
       return;
     }
 
@@ -204,12 +214,38 @@ afterEach(() => {
 });
 
 describe("music management page", () => {
-  it("marks failed analysis for re-import after its source file is released", async () => {
+  it("shows the reason for a failed analysis", async () => {
     await renderApp();
 
     expect(screen.getByLabelText("按叙事筛选")).toBeTruthy();
     expect(screen.getByLabelText("按电影风格筛选")).toBeTruthy();
-    expect(await screen.findByText("请重新导入")).toBeTruthy();
+    expect(await screen.findByText("失败原因：临时分析服务不可用")).toBeTruthy();
+  });
+
+  it("retries and deletes a failed music track", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      await renderApp();
+
+      await user.click(await screen.findByRole("button", { name: "重试分析" }));
+      await waitFor(() => expect(requestCount("/api/analysis-jobs/job-1/retry")).toBe(1));
+
+      await user.click(screen.getByRole("button", { name: "删除音乐" }));
+      await waitFor(() => expect(requestCount("/api/music/track-1")).toBe(1));
+      expect(confirm).toHaveBeenCalledTimes(1);
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it("links to the connected Feishu library", async () => {
+    await renderApp();
+
+    const link = await screen.findByRole("link", { name: "打开飞书多维表格" });
+    expect(link.getAttribute("href")).toBe("https://feishu.cn/base/app_music?table=tbl_music");
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toContain("noreferrer");
   });
 
   it("shows duplicate import feedback", async () => {

@@ -48,6 +48,7 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
   const [trajectory, setTrajectory] = useState("");
   const [page, setPage] = useState(1);
   const [notice, setNotice] = useState<string | null>(null);
+  const [exportedLibraryUrl, setExportedLibraryUrl] = useState<string | null>(null);
   const [importProgress, setImportProgress] = useState<ImportSessionSnapshot | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const selectedTrackId = useInterfaceStore((state) => state.selectedTrackId);
@@ -127,9 +128,26 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
     mutationFn: () => api.exportFeishu(),
     onError: (error) => setNotice(error instanceof Error ? error.message : "飞书导出失败"),
     onSuccess: async (result) => {
+      setExportedLibraryUrl(result.libraryUrl);
       setNotice(
         `飞书导出完成：新增 ${result.created}，更新 ${result.updated}，跳过 ${result.skipped}，失败 ${result.failed}。`
       );
+      await refresh();
+    }
+  });
+  const retryMutation = useMutation({
+    mutationFn: api.retry.bind(api),
+    onError: (error) => setNotice(error instanceof Error ? error.message : "分析重试失败"),
+    onSuccess: async () => {
+      setNotice("分析任务已重新加入队列。");
+      await refresh();
+    }
+  });
+  const deleteMutation = useMutation({
+    mutationFn: api.deleteMusic.bind(api),
+    onError: (error) => setNotice(error instanceof Error ? error.message : "删除音乐失败"),
+    onSuccess: async () => {
+      setNotice("音乐已删除。");
       await refresh();
     }
   });
@@ -147,6 +165,7 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
   });
 
   const tracks = musicQuery.data?.items ?? [];
+  const libraryUrl = exportedLibraryUrl ?? feishuQuery.data?.libraryUrl;
   const totalPages = Math.max(1, Math.ceil((musicQuery.data?.total ?? 0) / pageSize));
   const selectedTrack = tracks.find((track) => track.id === selectedTrackId) ?? null;
   const importFiles = (files: FileList | null) => {
@@ -302,6 +321,11 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
             : feishuQuery.data?.canCreate
               ? "已配置凭证，首次导出将创建多维表格"
               : "未配置（本地资料库仍可正常使用）"}
+          {libraryUrl ? (
+            <a href={libraryUrl} rel="noreferrer" target="_blank">
+              打开飞书多维表格
+            </a>
+          ) : null}
         </p>
 
         <section className="advanced-filters" aria-label="剪辑筛选">
@@ -438,9 +462,21 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
               {tracks.map((track, index) => (
                 <TrackRow
                   key={track.id}
+                  deleting={deleteMutation.isPending}
                   index={(page - 1) * pageSize + index + 1}
                   onAnalyze={() => analyzeMutation.mutate(track.id)}
+                  onDelete={() => {
+                    if (window.confirm(`确定删除“${track.title}”吗？此操作会同时删除关联数据。`)) {
+                      deleteMutation.mutate(track.id);
+                    }
+                  }}
+                  onRetry={
+                    track.analysisJobId
+                      ? () => retryMutation.mutate(track.analysisJobId!)
+                      : undefined
+                  }
                   onSelect={() => setSelectedTrackId(track.id)}
+                  retrying={retryMutation.isPending}
                   track={track}
                 />
               ))}
@@ -479,14 +515,22 @@ function MusicLibrary({ apiBaseUrl }: { apiBaseUrl: string }) {
 }
 
 function TrackRow({
+  deleting,
   index,
   onAnalyze,
+  onDelete,
+  onRetry,
   onSelect,
+  retrying,
   track
 }: {
+  deleting: boolean;
   index: number;
   onAnalyze: () => void;
+  onDelete: () => void;
+  onRetry?: () => void;
   onSelect: () => void;
+  retrying: boolean;
   track: MusicTrack;
 }) {
   const emotion = toChinese(track.manualPrimaryEmotion ?? track.primaryEmotion ?? "—");
@@ -519,7 +563,14 @@ function TrackRow({
         {track.analysisStatus === "COMPLETED" ? (
           <span className="row-complete">已分析</span>
         ) : track.analysisStatus === "FAILED" ? (
-          <span className="row-complete">请重新导入</span>
+          <>
+            {track.analysisError ? (
+              <small className="failure-reason">失败原因：{track.analysisError}</small>
+            ) : null}
+            <button disabled={!onRetry || retrying} type="button" onClick={onRetry}>
+              重试分析
+            </button>
+          </>
         ) : hasActiveAnalysis(track.analysisStatus) ? (
           <span className="row-complete">分析中</span>
         ) : (
@@ -527,6 +578,14 @@ function TrackRow({
             开始分析
           </button>
         )}
+        <button
+          className="delete-music-button"
+          disabled={deleting || hasActiveAnalysis(track.analysisStatus)}
+          type="button"
+          onClick={onDelete}
+        >
+          删除音乐
+        </button>
       </span>
     </div>
   );
@@ -624,6 +683,9 @@ function TrackInspector({
         </header>
         <dl>
           <DetailField label="分析状态" value={statusLabel(details.analysisStatus)} />
+          {details.analysisError ? (
+            <DetailField label="失败原因" value={details.analysisError} />
+          ) : null}
           <DetailField label="音频格式" value={formatAudioFormat(details.format)} />
           <DetailField label="时长" value={formatDuration(details.durationMs)} />
           <DetailField

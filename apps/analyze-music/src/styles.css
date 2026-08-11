@@ -185,6 +185,14 @@ h2 {
   color: #8e897d;
   font-size: 11px;
 }
+.feishu-state a {
+  margin-left: 10px;
+  color: #d5ad67;
+  text-decoration: none;
+}
+.feishu-state a:hover {
+  text-decoration: underline;
+}
 .advanced-filters {
   display: flex;
   align-items: end;
@@ -413,6 +421,19 @@ h2 {
   background: transparent;
   color: #d1ad6a;
   font-size: 11px;
+}
+.row-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+.failure-reason {
+  max-width: 22ch;
+  color: #db927d !important;
+  line-height: 1.4;
+}
+.delete-music-button {
+  border-bottom-color: #a05e50 !important;
+  color: #db927d !important;
 }
 .row-complete {
   color: #8e9980;
