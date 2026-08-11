@@ -418,6 +418,10 @@ export async function buildApp({
     if (!track) {
       return reply.code(404).send({ error: "Music track not found" });
     }
+    const latestJob = await findLatestAnalysisJob(database, id);
+    if (latestJob && isActiveAnalysisStatus(latestJob.status)) {
+      return reply.code(409).send({ error: "Music analysis is in progress and cannot be deleted" });
+    }
 
     try {
       await activeFeishuSyncService?.deleteMusic(track.id);
@@ -603,6 +607,7 @@ async function enrichTracks(
     const job = latestJobByTrack.get(track.id);
     return {
       ...track,
+      analysisError: job?.status === "FAILED" ? job.errorMessage : null,
       analysisStatus: job?.status ?? "NONE",
       analysisCreatedAt: includeDetails ? (analysis?.createdAt ?? null) : undefined,
       analysisUpdatedAt: includeDetails ? (analysis?.updatedAt ?? null) : undefined,

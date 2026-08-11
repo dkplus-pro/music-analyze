@@ -33,7 +33,7 @@ describe("analysis queue", () => {
     await rm(temporaryRoot, { force: true, recursive: true });
   });
 
-  it("releases a failed analysis source instead of retaining it for retry", async () => {
+  it("retains a failed analysis source for retry then releases it after success", async () => {
     const [track] = await database.db.select().from(musicTracks);
     let attempts = 0;
     const queue = createAnalysisQueue({
@@ -82,10 +82,14 @@ describe("analysis queue", () => {
       { errorMessage: "temporary analyzer failure", id: job.id, status: "FAILED" }
     ]);
 
+    await expect(access(track!.managedPath)).resolves.toBeUndefined();
+    await expect(queue.retry(job.id)).resolves.toMatchObject({ id: job.id, status: "QUEUED" });
+    await queue.processNext();
+
+    expect(await database.db.select().from(analysisJobs)).toMatchObject([
+      { errorMessage: null, id: job.id, status: "COMPLETED" }
+    ]);
     await expect(access(track!.managedPath)).rejects.toMatchObject({ code: "ENOENT" });
-    await expect(queue.retry(job.id)).rejects.toThrow(
-      "Music source has been released; re-import it to retry analysis"
-    );
   });
 
   it("still completes AI analysis when local feature extraction is unavailable", async () => {

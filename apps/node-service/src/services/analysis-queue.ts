@@ -49,6 +49,7 @@ export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: Ana
         })
         .where(eq(analysisJobs.id, job.id));
 
+      let completed = false;
       let managedPath: string | undefined;
       try {
         const tracks = await database.db
@@ -133,6 +134,7 @@ export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: Ana
           );
         }
         await updateStatus(database, job.id, "COMPLETED");
+        completed = true;
         return { id: job.id, status: "COMPLETED" as const };
       } catch (error) {
         await database.db
@@ -145,7 +147,7 @@ export function createAnalysisQueue({ analyzer, database, featureAnalyzer }: Ana
           .where(eq(analysisJobs.id, job.id));
         return { id: job.id, status: "FAILED" as const };
       } finally {
-        if (managedPath) {
+        if (completed && managedPath) {
           await rm(managedPath, { force: true }).catch(() => undefined);
         }
       }

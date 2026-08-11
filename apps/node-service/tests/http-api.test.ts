@@ -195,13 +195,14 @@ describe("music HTTP API", () => {
     expect(new TextDecoder().decode(event?.value)).toContain(`"id":"${sessionId}"`);
   });
 
-  it("does not retain failed audio for later retries", async () => {
+  it("keeps failed audio for retry, exposes its reason, and releases it after success", async () => {
     remainingAnalysisFailures = 1;
-    await app.inject({
+    const imported = await app.inject({
       method: "POST",
       url: "/api/import",
       payload: { originalFilename: "10 希望.mp3", sourcePath: samplePath }
     });
+    const { trackId } = imported.json() as { trackId: string };
     const jobs = (await app.inject({ method: "GET", url: "/api/analysis-jobs" })).json() as Array<{
       id: string;
       status: string;
@@ -211,12 +212,67 @@ describe("music HTTP API", () => {
     expect((await app.inject({ method: "GET", url: "/api/analysis-jobs" })).json()).toMatchObject([
       { id: jobId, status: "FAILED" }
     ]);
+    const [storedTrack] = await database.db.select().from(musicTracks);
+    await expect(access(storedTrack!.managedPath)).resolves.toBeUndefined();
+    expect(
+      (await app.inject({ method: "GET", url: `/api/music/${trackId}` })).json()
+    ).toMatchObject({
+      analysisError: "temporary analyzer failure",
+      analysisStatus: "FAILED"
+    });
 
     const retry = await app.inject({ method: "POST", url: `/api/analysis-jobs/${jobId}/retry` });
-    expect(retry.statusCode).toBe(409);
-    expect(retry.json()).toMatchObject({
-      error: "Music source has been released; re-import it to retry analysis"
+    expect(retry.statusCode).toBe(202);
+    expect(retry.json()).toMatchObject({ id: jobId, status: "COMPLETED" });
+    await expect(access(storedTrack!.managedPath)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("deletes retained failed audio with its music record", async () => {
+    remainingAnalysisFailures = 1;
+    const imported = await app.inject({
+      method: "POST",
+      url: "/api/import",
+      payload: { originalFilename: "10 希望.mp3", sourcePath: samplePath }
     });
+    const { trackId } = imported.json() as { trackId: string };
+    const [storedTrack] = await database.db.select().from(musicTracks);
+    await expect(access(storedTrack!.managedPath)).resolves.toBeUndefined();
+
+    expect((await app.inject({ method: "DELETE", url: `/api/music/${trackId}` })).statusCode).toBe(
+      204
+    );
+    await expect(access(storedTrack!.managedPath)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await app.inject({ method: "GET", url: `/api/music/${trackId}` })).statusCode).toBe(
+      404
+    );
+  });
+
+  it("does not delete music while its analysis is active", async () => {
+    const activeApp = await buildApp({
+      analyzer: {
+        analyze: async () => new Promise(() => undefined)
+      },
+      analysisPollIntervalMs: 60_000,
+      database,
+      processAnalysisImmediately: false,
+      storageRoot: join(temporaryRoot, "active-music")
+    });
+    try {
+      const imported = await activeApp.inject({
+        method: "POST",
+        url: "/api/import",
+        payload: { originalFilename: "10 希望.mp3", sourcePath: samplePath }
+      });
+      const { trackId } = imported.json() as { trackId: string };
+
+      const deleted = await activeApp.inject({ method: "DELETE", url: `/api/music/${trackId}` });
+      expect(deleted.statusCode).toBe(409);
+      expect(deleted.json()).toMatchObject({
+        error: "Music analysis is in progress and cannot be deleted"
+      });
+    } finally {
+      await activeApp.close();
+    }
   });
 
   it("queues a selected batch of tracks through one endpoint", async () => {
