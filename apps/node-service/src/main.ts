@@ -50,6 +50,10 @@ const app = await buildApp({
       })
     : createBailianCliAnalyzer(),
   database,
+  feishuConnection:
+    feishuAppToken && feishuTableId
+      ? { appToken: feishuAppToken, tableId: feishuTableId }
+      : undefined,
   featureAnalyzer: createDeterministicAnalyzer(),
   feishuLibraryProvisioner:
     feishuAppId && feishuAppSecret

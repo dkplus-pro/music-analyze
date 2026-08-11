@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { createDatabase, musicTracks } from "@analyze-music/database";
+import { appSettings, createDatabase, musicTracks } from "@analyze-music/database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app.js";
+import type { FeishuMusicRecord, MusicExporter } from "../src/services/feishu-exporter.js";
+import { createFeishuSyncService } from "../src/services/feishu-sync-service.js";
 
 const samplePath = fileURLToPath(
   new URL("../../../tests/sample/10%20%E5%B8%8C%E6%9C%9B.mp3", import.meta.url)
@@ -240,6 +242,82 @@ describe("music HTTP API", () => {
       configured: false
     });
     expect((await app.inject({ method: "POST", url: "/api/feishu/sync" })).statusCode).toBe(503);
+    expect((await app.inject({ method: "POST", url: "/api/feishu/export" })).statusCode).toBe(503);
+  });
+
+  it("creates a Feishu library once then exports complete records incrementally", async () => {
+    const imported = await app.inject({
+      method: "POST",
+      payload: { originalFilename: "10 希望.mp3", sourcePath: samplePath },
+      url: "/api/import"
+    });
+    expect(imported.statusCode).toBe(201);
+
+    const exportedRecords: FeishuMusicRecord[] = [];
+    const exporter: MusicExporter = {
+      deleteMusic: async () => undefined,
+      syncMusic: async (records) => {
+        exportedRecords.push(...records);
+        return records.map((record, index) => ({
+          recordId: `rec_${exportedRecords.length - records.length + index + 1}`,
+          trackId: record.trackId
+        }));
+      }
+    };
+    const exportApp = await buildApp({
+      database,
+      feishuLibraryProvisioner: {
+        createLibrary: async () => ({ appToken: "app_music", exporter, tableId: "tbl_music" })
+      },
+      storageRoot: join(temporaryRoot, "music")
+    });
+
+    try {
+      const first = await exportApp.inject({ method: "POST", url: "/api/feishu/export" });
+      expect(first.statusCode).toBe(201);
+      expect(first.json()).toMatchObject({
+        appToken: "app_music",
+        created: 1,
+        failed: 0,
+        tableId: "tbl_music",
+        updated: 0
+      });
+      expect(exportedRecords).toHaveLength(1);
+      expect(exportedRecords[0]?.fields).toMatchObject({
+        文件哈希: expect.any(String),
+        音乐结构: expect.stringContaining("引子")
+      });
+      const settings = await database.db.select().from(appSettings);
+      expect(
+        settings.filter((setting) => ["feishuAppToken", "feishuTableId"].includes(setting.key))
+      ).toHaveLength(2);
+
+      const second = await exportApp.inject({ method: "POST", url: "/api/feishu/export" });
+      expect(second.statusCode).toBe(200);
+      expect(second.json()).toMatchObject({ created: 0, failed: 0, skipped: 1, updated: 0 });
+      expect(exportedRecords).toHaveLength(1);
+
+      const restartedApp = await buildApp({
+        database,
+        feishuConnection: { appToken: "app_music", tableId: "tbl_music" },
+        feishuSyncService: createFeishuSyncService({
+          appToken: "app_music",
+          database,
+          exporter,
+          tableId: "tbl_music"
+        }),
+        storageRoot: join(temporaryRoot, "music")
+      });
+      try {
+        const resumed = await restartedApp.inject({ method: "POST", url: "/api/feishu/export" });
+        expect(resumed.statusCode).toBe(200);
+        expect(resumed.json()).toMatchObject({ created: 0, failed: 0, skipped: 1, updated: 0 });
+      } finally {
+        await restartedApp.close();
+      }
+    } finally {
+      await exportApp.close();
+    }
   });
 });
 

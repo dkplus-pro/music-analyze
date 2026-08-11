@@ -34,6 +34,7 @@ interface BuildAppOptions {
   analysisPollIntervalMs?: number;
   database: Database;
   featureAnalyzer?: DeterministicAnalyzer;
+  feishuConnection?: { appToken: string; tableId: string };
   feishuLibraryProvisioner?: FeishuLibraryProvisioner;
   feishuSyncService?: ReturnType<typeof createFeishuSyncService>;
   processAnalysisImmediately?: boolean;
@@ -45,6 +46,7 @@ export async function buildApp({
   analysisPollIntervalMs = 500,
   database,
   featureAnalyzer,
+  feishuConnection,
   feishuLibraryProvisioner,
   feishuSyncService,
   processAnalysisImmediately = false,
@@ -54,6 +56,35 @@ export async function buildApp({
   await app.register(multipart, { limits: { files: 1, fileSize: 500 * 1024 * 1024 } });
   const importer = createImportService({ database, storageRoot });
   let activeFeishuSyncService = feishuSyncService;
+  let activeFeishuConnection = feishuConnection;
+  const activateFeishuLibrary = async (
+    library: Awaited<ReturnType<FeishuLibraryProvisioner["createLibrary"]>>
+  ) => {
+    activeFeishuConnection = { appToken: library.appToken, tableId: library.tableId };
+    activeFeishuSyncService = createFeishuSyncService({
+      appToken: library.appToken,
+      database,
+      exporter: library.exporter,
+      tableId: library.tableId
+    });
+    const now = new Date();
+    await Promise.all([
+      database.db
+        .insert(appSettings)
+        .values({ key: "feishuAppToken", updatedAt: now, value: library.appToken })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: { updatedAt: now, value: library.appToken }
+        }),
+      database.db
+        .insert(appSettings)
+        .values({ key: "feishuTableId", updatedAt: now, value: library.tableId })
+        .onConflictDoUpdate({
+          target: appSettings.key,
+          set: { updatedAt: now, value: library.tableId }
+        })
+    ]);
+  };
   const analysisQueue = analyzer
     ? createAnalysisQueue({ analyzer, database, featureAnalyzer })
     : undefined;
@@ -123,29 +154,7 @@ export async function buildApp({
     }
     try {
       const library = await feishuLibraryProvisioner.createLibrary(name?.trim());
-      activeFeishuSyncService = createFeishuSyncService({
-        appToken: library.appToken,
-        database,
-        exporter: library.exporter,
-        tableId: library.tableId
-      });
-      const now = new Date();
-      await Promise.all([
-        database.db
-          .insert(appSettings)
-          .values({ key: "feishuAppToken", updatedAt: now, value: library.appToken })
-          .onConflictDoUpdate({
-            target: appSettings.key,
-            set: { updatedAt: now, value: library.appToken }
-          }),
-        database.db
-          .insert(appSettings)
-          .values({ key: "feishuTableId", updatedAt: now, value: library.tableId })
-          .onConflictDoUpdate({
-            target: appSettings.key,
-            set: { updatedAt: now, value: library.tableId }
-          })
-      ]);
+      await activateFeishuLibrary(library);
       return reply.code(201).send({ appToken: library.appToken, tableId: library.tableId });
     } catch (error) {
       return reply
@@ -173,6 +182,31 @@ export async function buildApp({
       return reply.code(404).send({ error: "One or more music tracks were not found" });
     }
     return activeFeishuSyncService.sync(await enrichFeishuTracks(database, tracks));
+  });
+
+  app.post("/api/feishu/export", async (_request, reply) => {
+    let createdLibrary = false;
+    try {
+      if (!activeFeishuSyncService) {
+        if (!feishuLibraryProvisioner) {
+          return reply.code(503).send({ error: "Feishu app credentials are not configured" });
+        }
+        const library = await feishuLibraryProvisioner.createLibrary();
+        await activateFeishuLibrary(library);
+        createdLibrary = true;
+      }
+      const syncService = activeFeishuSyncService;
+      if (!activeFeishuConnection || !syncService) {
+        return reply.code(503).send({ error: "Feishu library identifiers are not configured" });
+      }
+      const tracks = await database.db.select().from(musicTracks);
+      const result = await syncService.sync(await enrichFeishuTracks(database, tracks));
+      return reply.code(createdLibrary ? 201 : 200).send({ ...activeFeishuConnection, ...result });
+    } catch (error) {
+      return reply
+        .code(502)
+        .send({ error: error instanceof Error ? error.message : String(error) });
+    }
   });
 
   app.post("/api/import", async (request, reply) => {
