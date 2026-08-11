@@ -6,6 +6,7 @@ export interface AnalysisJob {
 }
 
 export interface MusicTrack {
+  analysisError: string | null;
   analysisStatus: "NONE" | AnalysisJob["status"];
   arousal?: number | null;
   beatEditability?: number | null;
@@ -75,6 +76,7 @@ export interface FeishuStatus {
   configured: boolean;
   failed: number;
   lastSyncedAt: string | null;
+  libraryUrl: string | null;
   synced: number;
 }
 
@@ -82,6 +84,7 @@ export interface FeishuExportResult {
   appToken: string;
   created: number;
   failed: number;
+  libraryUrl: string;
   skipped: number;
   tableId: string;
   updated: number;

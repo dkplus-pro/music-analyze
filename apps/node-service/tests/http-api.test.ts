@@ -295,7 +295,8 @@ describe("music HTTP API", () => {
 
   it("reports when Feishu synchronization has not been configured", async () => {
     expect((await app.inject({ method: "GET", url: "/api/feishu/status" })).json()).toMatchObject({
-      configured: false
+      configured: false,
+      libraryUrl: null
     });
     expect((await app.inject({ method: "POST", url: "/api/feishu/sync" })).statusCode).toBe(503);
     expect((await app.inject({ method: "POST", url: "/api/feishu/export" })).statusCode).toBe(503);
@@ -335,8 +336,15 @@ describe("music HTTP API", () => {
         appToken: "app_music",
         created: 1,
         failed: 0,
+        libraryUrl: "https://feishu.cn/base/app_music?table=tbl_music",
         tableId: "tbl_music",
         updated: 0
+      });
+      expect(
+        (await exportApp.inject({ method: "GET", url: "/api/feishu/status" })).json()
+      ).toMatchObject({
+        configured: true,
+        libraryUrl: "https://feishu.cn/base/app_music?table=tbl_music"
       });
       expect(exportedRecords).toHaveLength(1);
       expect(exportedRecords[0]?.fields).toMatchObject({
@@ -350,7 +358,13 @@ describe("music HTTP API", () => {
 
       const second = await exportApp.inject({ method: "POST", url: "/api/feishu/export" });
       expect(second.statusCode).toBe(200);
-      expect(second.json()).toMatchObject({ created: 0, failed: 0, skipped: 1, updated: 0 });
+      expect(second.json()).toMatchObject({
+        created: 0,
+        failed: 0,
+        libraryUrl: "https://feishu.cn/base/app_music?table=tbl_music",
+        skipped: 1,
+        updated: 0
+      });
       expect(exportedRecords).toHaveLength(1);
 
       const restartedApp = await buildApp({
@@ -367,7 +381,13 @@ describe("music HTTP API", () => {
       try {
         const resumed = await restartedApp.inject({ method: "POST", url: "/api/feishu/export" });
         expect(resumed.statusCode).toBe(200);
-        expect(resumed.json()).toMatchObject({ created: 0, failed: 0, skipped: 1, updated: 0 });
+        expect(resumed.json()).toMatchObject({
+          created: 0,
+          failed: 0,
+          libraryUrl: "https://feishu.cn/base/app_music?table=tbl_music",
+          skipped: 1,
+          updated: 0
+        });
       } finally {
         await restartedApp.close();
       }

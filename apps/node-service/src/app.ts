@@ -138,10 +138,16 @@ export async function buildApp({
         configured: false,
         failed: 0,
         lastSyncedAt: null,
+        libraryUrl: null,
         synced: 0
       };
     }
-    return { canCreate: false, configured: true, ...(await activeFeishuSyncService.status()) };
+    return {
+      canCreate: false,
+      configured: true,
+      ...(await activeFeishuSyncService.status()),
+      libraryUrl: activeFeishuConnection ? feishuLibraryUrl(activeFeishuConnection) : null
+    };
   });
 
   app.post("/api/feishu/library", async (request, reply) => {
@@ -155,7 +161,11 @@ export async function buildApp({
     try {
       const library = await feishuLibraryProvisioner.createLibrary(name?.trim());
       await activateFeishuLibrary(library);
-      return reply.code(201).send({ appToken: library.appToken, tableId: library.tableId });
+      return reply.code(201).send({
+        appToken: library.appToken,
+        libraryUrl: feishuLibraryUrl(library),
+        tableId: library.tableId
+      });
     } catch (error) {
       return reply
         .code(502)
@@ -201,7 +211,11 @@ export async function buildApp({
       }
       const tracks = await database.db.select().from(musicTracks);
       const result = await syncService.sync(await enrichFeishuTracks(database, tracks));
-      return reply.code(createdLibrary ? 201 : 200).send({ ...activeFeishuConnection, ...result });
+      return reply.code(createdLibrary ? 201 : 200).send({
+        ...activeFeishuConnection,
+        ...result,
+        libraryUrl: feishuLibraryUrl(activeFeishuConnection)
+      });
     } catch (error) {
       return reply
         .code(502)
@@ -748,6 +762,10 @@ function isActiveAnalysisStatus(status: string | undefined) {
     status === "AI_ANALYZING" ||
     status === "VALIDATING"
   );
+}
+
+function feishuLibraryUrl(connection: { appToken: string; tableId: string }) {
+  return `https://feishu.cn/base/${encodeURIComponent(connection.appToken)}?table=${encodeURIComponent(connection.tableId)}`;
 }
 
 function withinRange(
