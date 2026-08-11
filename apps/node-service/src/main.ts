@@ -13,6 +13,7 @@ import {
   createFeishuOpenApiExporter
 } from "./services/feishu-exporter.js";
 import { createFeishuSyncService } from "./services/feishu-sync-service.js";
+import { configuredValue } from "./services/runtime-config.js";
 
 const databaseUrl = process.env["DATABASE_URL"] ?? "file:data/analyze-music.db";
 if (databaseUrl.startsWith("file:")) {
@@ -25,8 +26,14 @@ const persistedSettings = new Map(
 );
 const feishuAppId = process.env["FEISHU_APP_ID"];
 const feishuAppSecret = process.env["FEISHU_APP_SECRET"];
-const feishuAppToken = process.env["FEISHU_APP_TOKEN"] ?? persistedSettings.get("feishuAppToken");
-const feishuTableId = process.env["FEISHU_TABLE_ID"] ?? persistedSettings.get("feishuTableId");
+const feishuAppToken = configuredValue(
+  process.env["FEISHU_APP_TOKEN"],
+  persistedSettings.get("feishuAppToken")
+);
+const feishuTableId = configuredValue(
+  process.env["FEISHU_TABLE_ID"],
+  persistedSettings.get("feishuTableId")
+);
 const feishuSyncService =
   feishuAppId && feishuAppSecret && feishuAppToken && feishuTableId
     ? createFeishuSyncService({
